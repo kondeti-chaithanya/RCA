@@ -1,0 +1,19 @@
+# Local Data & Secrets
+backend/*.json
+backend/venv/
+backend/__pycache__/
+*.env
+.DS_Store
+
+# Keep config templates
+!backend/config.yaml
+!backend/config.example.yaml
+
+# Frontend artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+
+scripts
+k8s
+docs

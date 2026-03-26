@@ -1,0 +1,99 @@
+.app-container {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background-color: #0a0a0a;
+    transition: background-color 0.5s ease;
+    overflow-x: hidden;
+}
+
+.app-container.dashboard-view {
+    background-color: var(--bg-dark);
+}
+
+.dashboard-layout {
+    display: flex;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background-color: #0a0a0a;
+}
+
+.dashboard-main-container {
+    flex: 1;
+    height: 100vh;
+    overflow-y: auto;
+}
+
+.main-content {
+    display: flex;
+    flex: 1;
+    padding: 2vh 80px;
+    gap: 40px;
+    align-items: center;
+    width: 100%;
+}
+
+.main-content.full-screen {
+    padding: 0;
+    gap: 0;
+    align-items: stretch;
+    width: 100%;
+}
+
+.hero-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    max-width: 500px;
+}
+
+.hero-text h1 {
+    font-size: 56px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 24px;
+}
+
+.hero-text p {
+    font-size: 24px;
+    font-weight: 400;
+    color: #cccccc;
+    line-height: 1.4;
+}
+
+.form-section {
+    flex: 1;
+    display: flex;
+    justify-content: flex-end;
+}
+
+.login-view .form-section {
+    justify-content: flex-start;
+}
+
+@media (max-width: 1200px) {
+    .main-content {
+        padding: 40px;
+    }
+}
+
+@media (max-width: 992px) {
+    .main-content {
+        flex-direction: column;
+        padding: 40px 20px;
+        gap: 40px;
+    }
+
+    .hero-section {
+        max-width: 100%;
+        align-items: center;
+        text-align: center;
+    }
+
+    .form-section {
+        justify-content: center;
+        width: 100%;
+    }
+}

@@ -1,0 +1,344 @@
+from typing import List, Dict, Any
+from crewai.tools import tool
+import os
+import logging
+
+logger = logging.getLogger(__name__)
+
+def create_cloudwatch_tools(config: Dict[str, Any]):
+    """
+    Creates tools for AWS CloudWatch Metrics and Logs analysis.
+    Requires: boto3
+    """
+    region = config.get('region', 'us-east-1')
+    access_key = config.get('access_key_id')
+    secret_key = config.get('secret_access_key')
+    
+    @tool("query_cloudwatch_metrics")
+    def query_cw_metrics(metric_name: str, namespace: str, dimensions: List[Dict[str, str]] = None) -> str:
+        """
+        Query AWS CloudWatch for specific metrics.
+        """
+        try:
+            import boto3
+            from datetime import datetime, timedelta
+            
+            if access_key and secret_key:
+                cw = boto3.client('cloudwatch', region_name=region, aws_access_key_id=access_key, aws_secret_access_key=secret_key)
+            else:
+                cw = boto3.client('cloudwatch', region_name=region)
+            
+            # Simplified query for the last 1 hour
+            end_time = datetime.utcnow()
+            start_time = end_time - timedelta(hours=1)
+            
+            # Map dimensions if provided
+            cw_dims = []
+            if dimensions:
+                for dim in dimensions:
+                    cw_dims.append({'Name': dim['name'], 'Value': dim['value']})
+                    
+            response = cw.get_metric_statistics(
+                Namespace=namespace,
+                MetricName=metric_name,
+                Dimensions=cw_dims,
+                StartTime=start_time,
+                EndTime=end_time,
+                Period=60,
+                Statistics=['Average', 'Sum']
+            )
+            
+            return str(response.get('Datapoints', []))
+        except Exception as e:
+            return f"Error querying CloudWatch Metrics: {str(e)}"
+
+    @tool("search_cloudwatch_logs")
+    def search_cw_logs(log_group: str, filter_pattern: str, limit: int = 10) -> str:
+        """
+        Search AWS CloudWatch Logs for a specific pattern.
+        """
+        try:
+            import boto3
+            from datetime import datetime, timedelta
+            
+            if access_key and secret_key:
+                logs = boto3.client('logs', region_name=region, aws_access_key_id=access_key, aws_secret_access_key=secret_key)
+            else:
+                logs = boto3.client('logs', region_name=region)
+            
+            end_time = int(datetime.utcnow().timestamp() * 1000)
+            start_time = end_time - (3600 * 1000) # Last 1 hour
+            
+            response = logs.filter_log_events(
+                logGroupName=log_group,
+                filterPattern=filter_pattern,
+                startTime=start_time,
+                endTime=end_time,
+                limit=limit
+            )
+            
+            events = response.get('events', [])
+            return str([e.get('message') for e in events])
+        except Exception as e:
+            return f"Error searching CloudWatch Logs: {str(e)}"
+
+    return [query_cw_metrics, search_cw_logs]
+
+def create_newrelic_tools(config: Dict[str, Any]):
+    """
+    Creates tools for New Relic Telemetry analysis via GraphQL API.
+    """
+    account_id = config.get('account_id')
+    api_key = config.get('api_key')
+    
+    @tool("query_newrelic_nrql")
+    def query_nrql(query: str) -> str:
+        """
+        Run a NRQL query against the New Relic account.
+        Example: 'SELECT count(*) FROM Transaction WHERE appName = "MyApp" FACET httpResponseCode'
+        """
+        import requests
+        if not account_id or not api_key:
+            return "New Relic Account ID or API Key missing in configuration."
+            
+        try:
+            gql_url = "https://api.newrelic.com/graphql"
+            headers = {
+                "Api-Key": api_key,
+                "Content-Type": "application/json"
+            }
+            
+            nrql_gql = f"""
+            {{
+              actor {{
+                account(id: {account_id}) {{
+                  nrql(query: "{query}") {{
+                    results
+                  }}
+                }}
+              }}
+            }}
+            """
+            
+            response = requests.post(gql_url, json={'query': nrql_gql}, headers=headers)
+            response.raise_for_status()
+            return str(response.json())
+        except Exception as e:
+            return f"Error querying New Relic: {str(e)}"
+
+    @tool("search_newrelic_logs")
+    def search_nr_logs(service_name: str, query: str = "", limit: int = 20) -> str:
+        """
+        Search New Relic Logs for a specific service.
+        Args:
+            service_name: Name of the service to search logs for.
+            query: Optional additional NRQL filter (e.g., 'AND level = "ERROR"').
+            limit: Max number of log events to return.
+        """
+        import requests
+        if not account_id or not api_key:
+            return "New Relic configuration missing."
+
+        try:
+            gql_url = "https://api.newrelic.com/graphql"
+            headers = {"Api-Key": api_key, "Content-Type": "application/json"}
+            
+            nrql = f"SELECT message, timestamp, level FROM Log WHERE (service.name = '{service_name}' OR entity.name = '{service_name}') {query} SINCE 1 hour ago LIMIT {limit}"
+            
+            nrql_gql = f"""
+            {{
+              actor {{
+                account(id: {account_id}) {{
+                  nrql(query: "{nrql}") {{
+                    results
+                  }}
+                }}
+              }}
+            }}
+            """
+            
+            response = requests.post(gql_url, json={'query': nrql_gql}, headers=headers)
+            response.raise_for_status()
+            results = response.json().get('data', {}).get('actor', {}).get('account', {}).get('nrql', {}).get('results', [])
+            return str(results)
+        except Exception as e:
+            return f"Error searching New Relic logs: {str(e)}"
+
+    return [query_nrql, search_nr_logs]
+
+def create_datadog_tools(config: Dict[str, Any]):
+    """
+    Creates tools for Datadog Metrics and Logs analysis.
+    """
+    api_key = config.get('api_key')
+    app_key = config.get('app_key')
+    api_url = config.get('api_url', 'https://api.datadoghq.com')
+
+    @tool("query_datadog_metrics")
+    def query_dd_metrics(query: str, from_time: int = None, to_time: int = None) -> str:
+        """
+        Query Datadog for specific metrics using the Query API.
+        Example query: 'avg:system.cpu.idle{host:host0}'
+        """
+        import requests
+        import time
+        if not api_key or not app_key:
+            return "Datadog API Key or App Key missing."
+
+        try:
+            url = f"{api_url}/api/v1/query"
+            headers = {
+                "DD-API-KEY": api_key,
+                "DD-APPLICATION-KEY": app_key,
+                "Content-Type": "application/json"
+            }
+            
+            now = int(time.time())
+            params = {
+                "query": query,
+                "from": from_time or (now - 3600),
+                "to": to_time or now
+            }
+            
+            response = requests.get(url, params=params, headers=headers)
+            response.raise_for_status()
+            return str(response.json())
+        except Exception as e:
+            return f"Error querying Datadog: {str(e)}"
+
+    @tool("search_datadog_logs")
+    def search_dd_logs(query: str, limit: int = 15) -> str:
+        """
+        Search Datadog Logs using the V2 Logs API.
+        Example query: 'service:auth-service status:error'
+        """
+        import requests
+        import time
+        if not api_key or not app_key:
+            return "Datadog configuration missing."
+
+        try:
+            url = f"{api_url}/api/v2/logs/events/search"
+            headers = {
+                "DD-API-KEY": api_key,
+                "DD-APPLICATION-KEY": app_key,
+                "Content-Type": "application/json"
+            }
+            
+            now = int(time.time())
+            body = {
+                "filter": {
+                    "query": query,
+                    "from": (now - 3600) * 1000,
+                    "to": now * 1000
+                },
+                "page": {"limit": limit},
+                "sort": "timestamp"
+            }
+            
+            response = requests.post(url, json=body, headers=headers)
+            response.raise_for_status()
+            results = response.json().get('data', [])
+            return str([r.get('attributes', {}).get('message') for r in results])
+        except Exception as e:
+            return f"Error searching Datadog logs: {str(e)}"
+
+    return [query_dd_metrics, search_dd_logs]
+
+def create_custom_api_tools(config: Dict[str, Any]):
+    """
+    Creates a generic tool for querying any custom API.
+    """
+    tool_name = config.get('tool_name', 'Custom Tool')
+    base_url = config.get('base_url')
+    auth_header = config.get('auth_header', 'Authorization')
+    api_key = config.get('api_key')
+    auth_prefix = config.get('auth_prefix', 'Bearer')
+
+    @tool(f"query_{tool_name.lower().replace(' ', '_')}")
+    def query_custom_api(endpoint: str, method: str = "GET", params: Dict[str, Any] = None, body: Dict[str, Any] = None) -> str:
+        """
+        Query a custom API for evidence.
+        """
+        import requests
+        if not base_url or not api_key:
+            return "Custom API Base URL or API Key missing."
+
+        try:
+            url = f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
+            headers = {
+                auth_header: f"{auth_prefix} {api_key}".strip(),
+                "Content-Type": "application/json"
+            }
+            
+            if method.upper() == "GET":
+                response = requests.get(url, params=params, headers=headers)
+            else:
+                response = requests.post(url, json=body, headers=headers)
+                
+            response.raise_for_status()
+            return str(response.json())
+        except Exception as e:
+            return f"Error querying {tool_name}: {str(e)}"
+
+    return [query_custom_api]
+
+def create_unified_log_tool(config: Dict[str, Any]):
+    """
+    Creates a single, dynamic tool that fetches logs from whichever provider is configured.
+    This makes the agent provider-agnostic.
+    """
+    # Initialize all potential sub-tools with their respective configs
+    aws_config = config.get('aws', {})
+    nr_config = config.get('newrelic', {})
+    dd_config = config.get('datadog', {})
+    
+    # Extract providers
+    has_aws = bool(aws_config.get('region'))
+    has_nr = bool(nr_config.get('api_key') and nr_config.get('account_id'))
+    has_dd = bool(dd_config.get('api_key'))
+
+    @tool("fetch_logs")
+    def fetch_logs(service_name: str, query: str = "", limit: int = 20) -> str:
+        """
+        Dynamically fetch logs for a service from the active monitoring provider (AWS, New Relic, or Datadog).
+        Args:
+            service_name: The name of the service/entity to look up.
+            query: Optional keywords or filters to refine the search.
+            limit: Maximum number of log lines to return.
+        """
+        # 1. Try New Relic first (often highest fidelity for logs)
+        if has_nr:
+            try:
+                # Re-use the logic from search_nr_logs internally
+                from .enterprise_tools import create_newrelic_tools
+                nr_tools = create_newrelic_tools(nr_config)
+                # Call search_newrelic_logs (second tool in list)
+                return nr_tools[1]._run(service_name=service_name, query=query, limit=limit)
+            except Exception as e:
+                logger.warning(f"New Relic log fetch failed, falling back: {e}")
+
+        # 2. Try Datadog
+        if has_dd:
+            try:
+                from .enterprise_tools import create_datadog_tools
+                dd_tools = create_datadog_tools(dd_config)
+                # Call search_datadog_logs (second tool in list)
+                return dd_tools[1]._run(query=f"service:{service_name} {query}", limit=limit)
+            except Exception as e:
+                logger.warning(f"Datadog log fetch failed, falling back: {e}")
+
+        # 3. Try AWS CloudWatch
+        if has_aws:
+            try:
+                from .enterprise_tools import create_cloudwatch_tools
+                cw_tools = create_cloudwatch_tools(aws_config)
+                # Call search_cloudwatch_logs (second tool in list)
+                # We assume log group name follows a pattern or matches service name
+                return cw_tools[1]._run(log_group=f"/aws/lambda/{service_name}", filter_pattern=query, limit=limit)
+            except Exception as e:
+                return f"CloudWatch fallback failed: {e}. Also tried NR/DD but they were not configured or failed."
+
+        return "No external monitoring provider (AWS, NR, DD) is fully configured for log fetching."
+
+    return [fetch_logs]
