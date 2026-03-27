@@ -1,0 +1,59 @@
+name: Deploy Full Stack App to ECS
+
+on:
+push:
+branches:
+- main
+
+env:
+AWS_REGION: ${{ secrets.AWS_REGION }}
+
+jobs:
+deploy:
+runs-on: ubuntu-latest
+
+
+steps:
+  - name: Checkout
+    uses: actions/checkout@v4
+
+  - name: Configure AWS
+    uses: aws-actions/configure-aws-credentials@v4
+    with:
+      aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      aws-region: ${{ secrets.AWS_REGION }}
+
+  - name: Login to Amazon ECR
+    id: login-ecr
+    uses: aws-actions/amazon-ecr-login@v2
+
+  - name: Build & Push Backend
+    run: |
+      IMAGE_TAG=latest
+      ECR_URI=${{ steps.login-ecr.outputs.registry }}
+
+      docker build -t $ECR_URI/${{ secrets.ECR_BACKEND_REPO }}:$IMAGE_TAG ./backend
+      docker push $ECR_URI/${{ secrets.ECR_BACKEND_REPO }}:$IMAGE_TAG
+
+  - name: Build & Push Frontend
+    run: |
+      IMAGE_TAG=latest
+      ECR_URI=${{ steps.login-ecr.outputs.registry }}
+
+      docker build -t $ECR_URI/${{ secrets.ECR_FRONTEND_REPO }}:$IMAGE_TAG ./frontend
+      docker push $ECR_URI/${{ secrets.ECR_FRONTEND_REPO }}:$IMAGE_TAG
+
+  - name: Deploy Backend
+    run: |
+      aws ecs update-service \
+        --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
+        --service ${{ secrets.ECS_BACKEND_SERVICE }} \
+        --force-new-deployment
+
+  - name: Deploy Frontend
+    run: |
+      aws ecs update-service \
+        --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
+        --service ${{ secrets.ECS_FRONTEND_SERVICE }} \
+        --force-new-deployment
