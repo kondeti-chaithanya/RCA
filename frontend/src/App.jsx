@@ -12,7 +12,7 @@ import ReportsManager from './components/ReportsManager';
 import './App.css';
 
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '/api';
 
 function App() {
   const [view, setView] = useState(() => localStorage.getItem('rca_view') || 'signup');
@@ -46,7 +46,7 @@ function App() {
 
   const handleSocialAuth = async (googleData) => {
     try {
-      const response = await fetch('http://localhost:8000/auth/google', {
+      const response = await fetch(`${BACKEND_URL}/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(googleData)
@@ -73,7 +73,7 @@ function App() {
       return await handleSocialAuth(userData);
     }
     try {
-      const response = await fetch('http://localhost:8000/signup', {
+      const response = await fetch(`${BACKEND_URL}/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(userData)
@@ -98,7 +98,7 @@ function App() {
       return await handleSocialAuth(loginData);
     }
     try {
-      const response = await fetch('http://localhost:8000/login', {
+      const response = await fetch(`${BACKEND_URL}/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(loginData)
@@ -125,7 +125,7 @@ function App() {
 
   const handleMfaLogin = async (mfaData) => {
     try {
-      const response = await fetch('http://localhost:8000/login/mfa', {
+      const response = await fetch(`${BACKEND_URL}/login/mfa`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mfaData)

@@ -17,6 +17,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Multi-Agent AIOps Platform")
+api_router = APIRouter(prefix="/api")
 
 app.add_middleware(
     CORSMiddleware,
@@ -75,8 +76,8 @@ class IntegrationConnectRequest(BaseModel):
     tool_id: str
     config: Dict[str, Any]
 
-@app.post("/alert")
-@app.post("/alert/{token}")
+@api_router.post("/alert")
+@api_router.post("/alert/{token}")
 async def receive_alert(payload: AlertPayload, background_tasks: BackgroundTasks, token: Optional[str] = None):
     if token and not orchestrator.webhooks.verify_token(token):
         return {"error": "Invalid webhook token"}
@@ -85,12 +86,12 @@ async def receive_alert(payload: AlertPayload, background_tasks: BackgroundTasks
         background_tasks.add_task(orchestrator.investigate, alert)
     return {"status": "accepted", "message": f"Processing {len(payload.alerts)} alerts"}
 
-@app.get("/stats")
+@api_router.get("/stats")
 async def get_stats(filter: str = "month"):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.storage.get_stats(time_filter=filter)
 
-@app.get("/incidents")
+@api_router.get("/incidents")
 async def get_incidents(status: Optional[str] = None, time: str = "all", priority: Optional[str] = None):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     incidents = orchestrator.storage.get_incidents()
@@ -133,7 +134,7 @@ async def get_incidents(status: Optional[str] = None, time: str = "all", priorit
             
     return filtered
 
-@app.post("/incidents/{incident_id}/status")
+@api_router.post("/incidents/{incident_id}/status")
 async def update_incident_status(incident_id: str, data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     status = data.get("status", "closed")
@@ -147,7 +148,7 @@ async def update_incident_status(incident_id: str, data: Dict[str, str], request
         return {"status": "success"}
     return {"error": "Incident not found"}
 
-@app.post("/incidents/resolve-all")
+@api_router.post("/incidents/resolve-all")
 async def resolve_all_incidents(data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     count = orchestrator.storage.resolve_all_incidents()
@@ -159,16 +160,16 @@ async def resolve_all_incidents(data: Dict[str, str], request: Request):
     )
     return {"status": "success", "count": count}
 
-@app.get("/health/services")
+@api_router.get("/health/services")
 async def get_service_health():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.storage.get_service_health()
 
-@app.get("/health")
+@api_router.get("/health")
 async def health():
     return {"status": "healthy"}
 
-@app.post("/signup")
+@api_router.post("/signup")
 async def signup(user: SignupRequest):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     try:
@@ -178,7 +179,7 @@ async def signup(user: SignupRequest):
     except ValueError as e:
         return {"error": str(e), "message": "User already exists with this email"}
 
-@app.post("/login")
+@api_router.post("/login")
 async def login(credentials: LoginRequest, request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     user_profile = orchestrator.users.verify_user(credentials.email, credentials.password)
@@ -199,7 +200,7 @@ async def login(credentials: LoginRequest, request: Request):
         return user_profile
     return {"error": "Invalid credentials", "message": "The email or password you entered is incorrect"}
 
-@app.post("/login/mfa")
+@api_router.post("/login/mfa")
 async def login_mfa(data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     email, code = data.get("email"), data.get("code")
@@ -219,7 +220,7 @@ async def login_mfa(data: Dict[str, str], request: Request):
         return profile
     return {"error": "Invalid code", "message": "The verification code you entered is incorrect."}
 
-@app.post("/auth/google")
+@api_router.post("/auth/google")
 async def google_auth(data: Dict[str, Any], request: Request):
     id_token = data.get("idToken")
     email = data.get("email")
@@ -279,12 +280,12 @@ async def google_auth(data: Dict[str, Any], request: Request):
 
 # --- Security & API Center Endpoints ---
 
-@app.get("/security/keys")
+@api_router.get("/security/keys")
 async def get_security_keys():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.security.get_api_keys()
 
-@app.post("/security/keys")
+@api_router.post("/security/keys")
 async def generate_security_key(data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     name = data.get("name", "Unnamed Key")
@@ -297,7 +298,7 @@ async def generate_security_key(data: Dict[str, str], request: Request):
     )
     return new_key
 
-@app.delete("/security/keys/{key_id}")
+@api_router.delete("/security/keys/{key_id}")
 async def revoke_security_key(key_id: str, request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     if orchestrator.security.revoke_api_key(key_id):
@@ -308,24 +309,24 @@ async def revoke_security_key(key_id: str, request: Request):
     return {"error": "Key not found"}
 
 # Notification Channel Management
-@app.get("/security/notifications")
+@api_router.get("/security/notifications")
 async def get_notification_channels():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.notifications.get_channels()
 
-@app.post("/security/notifications")
+@api_router.post("/security/notifications")
 async def save_notification_channel(data: Dict[str, Any]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.notifications.save_channel(data)
 
-@app.delete("/security/notifications/{channel_id}")
+@api_router.delete("/security/notifications/{channel_id}")
 async def delete_notification_channel(channel_id: str):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     if orchestrator.notifications.delete_channel(channel_id):
         return {"status": "success"}
     return {"error": "Channel not found"}
 
-@app.patch("/security/notifications/{channel_id}/toggle")
+@api_router.patch("/security/notifications/{channel_id}/toggle")
 async def toggle_notification_channel(channel_id: str, data: Dict[str, bool]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     active = data.get("active", True)
@@ -333,7 +334,7 @@ async def toggle_notification_channel(channel_id: str, data: Dict[str, bool]):
         return {"status": "success"}
     return {"error": "Channel not found"}
 
-@app.post("/security/notifications/test")
+@api_router.post("/security/notifications/test")
 async def test_notification_channel(data: Dict[str, Any]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     ctype = data.get("type")
@@ -354,12 +355,12 @@ async def test_notification_channel(data: Dict[str, Any]):
         return {"status": "success", "message": "Test notification sent"}
     return {"error": "Failed to send test notification", "details": "Ensure your configuration is correct."}
 
-@app.get("/security/settings")
+@api_router.get("/security/settings")
 async def get_security_settings():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.security.get_settings()
 
-@app.post("/security/settings")
+@api_router.post("/security/settings")
 async def update_security_settings(settings: Dict[str, Any], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     updated = orchestrator.security.update_settings(settings)
@@ -368,12 +369,12 @@ async def update_security_settings(settings: Dict[str, Any], request: Request):
     )
     return updated
 
-@app.get("/security/audit-logs")
+@api_router.get("/security/audit-logs")
 async def get_audit_logs():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.security.get_audit_logs()
 
-@app.post("/security/audit-logs/export")
+@api_router.post("/security/audit-logs/export")
 async def log_audit_export(request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     orchestrator.security.add_audit_log(
@@ -381,7 +382,7 @@ async def log_audit_export(request: Request):
     )
     return {"status": "success"}
 
-@app.post("/security/mfa/setup")
+@api_router.post("/security/mfa/setup")
 async def mfa_setup(data: Dict[str, str]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     email = data.get("email")
@@ -394,7 +395,7 @@ async def mfa_setup(data: Dict[str, str]):
         "provisioning_uri": pyotp.totp.TOTP(secret).provisioning_uri(name=email, issuer_name="RCA Platform")
     }
 
-@app.post("/security/mfa/verify")
+@api_router.post("/security/mfa/verify")
 async def mfa_verify(data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     email, secret, code = data.get("email"), data.get("secret"), data.get("code")
@@ -413,7 +414,7 @@ async def mfa_verify(data: Dict[str, str], request: Request):
 
 # --- Integrations Endpoints ---
 
-@app.post("/integrations/connect")
+@api_router.post("/integrations/connect")
 async def connect_integration(data: IntegrationConnectRequest):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     try:
@@ -421,24 +422,24 @@ async def connect_integration(data: IntegrationConnectRequest):
     except Exception as e:
         return {"error": str(e)}
 
-@app.get("/integrations")
+@api_router.get("/integrations")
 async def get_integrations():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.integrations.get_integrations()
 
-@app.post("/integrations/webhook/generate")
+@api_router.post("/integrations/webhook/generate")
 async def generate_webhook(data: Dict[str, str]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.webhooks.generate_webhook(data.get("name", "Generic Webhook"))
 
-@app.get("/integrations/webhooks")
+@api_router.get("/integrations/webhooks")
 async def get_webhooks():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.webhooks.get_webhooks()
 
 # --- Reporting & Alerting Endpoints ---
 
-@app.post("/incidents/{incident_id}/send-alert")
+@api_router.post("/incidents/{incident_id}/send-alert")
 async def send_incident_alert(incident_id: str, data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     
@@ -470,7 +471,7 @@ async def send_incident_alert(incident_id: str, data: Dict[str, str], request: R
     
     return {"status": "success", "message": "Alert broadcasted to all active channels"}
 
-@app.get("/incidents/{incident_id}/report")
+@api_router.get("/incidents/{incident_id}/report")
 async def get_incident_report(incident_id: str):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     
@@ -516,6 +517,8 @@ GENERATED BY AIOPS PLATFORM
 ============================================================
 """
     return {"status": "success", "report": report.strip()}
+
+app.include_router(api_router)
 
 if __name__ == "__main__":
     import uvicorn
