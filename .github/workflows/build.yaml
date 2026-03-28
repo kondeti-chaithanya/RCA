@@ -97,7 +97,8 @@ jobs:
       - name: Deploy or Create Backend Service
         run: |
           echo "SUBNET_IDS=${{ env.SUBNET_IDS }}"
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr -d ' ')
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',' | tr -d '\n')
+          echo "FINAL SUBNETS=[${CLEAN_SUBNETS}]"
 
           STATUS=$(aws ecs describe-services \
             --cluster ${{ env.ECS_CLUSTER }} \
@@ -160,7 +161,8 @@ jobs:
 
       - name: Deploy or Create Frontend Service
         run: |
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr -d ' ')
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',' | tr -d '\n')
+          echo "FINAL SUBNETS=[${CLEAN_SUBNETS}]"
 
           STATUS=$(aws ecs describe-services \
             --cluster ${{ env.ECS_CLUSTER }} \
