@@ -1,58 +1,150 @@
-name: Deploy Full Stack App to ECS
+name: Deploy RCA Platform to ECS
 
 on:
   push:
-    branches:
-      - main
+    branches: [ "main" ]
 
 env:
-  AWS_REGION: ${{ secrets.AWS_REGION }}
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY_BACKEND: rca-backend
+  ECR_REPOSITORY_FRONTEND: rca-frontend
+  ECS_SERVICE_BACKEND: rca-backend-service
+  ECS_SERVICE_FRONTEND: rca-frontend-service
+  ECS_CLUSTER: rca-prod-cluster
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    - name: Checkout
+      uses: actions/checkout@v3
 
-      - name: Configure AWS
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v1
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+    - name: Fetch Infrastructure Details from SSM
+      id: infra
+      run: |
+        echo "SUBNET_IDS=$(aws ssm get-parameter --name "/rca/infra/SUBNET_IDS" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
+        echo "APP_SG_ID=$(aws ssm get-parameter --name "/rca/infra/APP_SG_ID" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
+        echo "BE_TG_ARN=$(aws ssm get-parameter --name "/rca/infra/BE_TG_ARN" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
+        echo "FE_TG_ARN=$(aws ssm get-parameter --name "/rca/infra/FE_TG_ARN" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
+        echo "AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)" >> $GITHUB_ENV
 
-      - name: Build & Push Backend
-        run: |
-          IMAGE_TAG=latest
-          ECR_URI=${{ steps.login-ecr.outputs.registry }}
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v1
 
-          docker build -t $ECR_URI/${{ secrets.ECR_BACKEND_REPO }}:$IMAGE_TAG ./backend
-          docker push $ECR_URI/${{ secrets.ECR_BACKEND_REPO }}:$IMAGE_TAG
+    - name: Build and Push Backend
+      run: |
+        docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }} ./backend
+        docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}
 
-      - name: Build & Push Frontend
-        run: |
-          IMAGE_TAG=latest
-          ECR_URI=${{ steps.login-ecr.outputs.registry }}
+    - name: Build and Push Frontend
+      run: |
+        docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }} ./frontend
+        docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}
 
-          docker build -t $ECR_URI/${{ secrets.ECR_FRONTEND_REPO }}:$IMAGE_TAG ./frontend
-          docker push $ECR_URI/${{ secrets.ECR_FRONTEND_REPO }}:$IMAGE_TAG
+    - name: Register Backend Task Definition
+      id: register-be-task
+      run: |
+        TASK_DEF=$(cat <<EOF
+        {
+          "family": "rca-backend",
+          "networkMode": "awsvpc",
+          "containerDefinitions": [
+            {
+              "name": "rca-backend",
+              "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}",
+              "cpu": 256,
+              "memory": 512,
+              "portMappings": [{ "containerPort": 8000, "hostPort": 8000, "protocol": "tcp" }],
+              "essential": true,
+              "environment": [
+                { "name": "RCA_AWS_REGION", "value": "${{ env.AWS_REGION }}" },
+                { "name": "PORT", "value": "8000" }
+              ],
+              "secrets": [
+                { "name": "GEMINI_API_KEY", "valueFrom": "arn:aws:secretsmanager:${{ env.AWS_REGION }}:${{ env.AWS_ACCOUNT_ID }}:secret:rca/prod-keys:GEMINI_API_KEY::" },
+                { "name": "RCA_DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:${{ env.AWS_REGION }}:${{ env.AWS_ACCOUNT_ID }}:secret:rca/prod-keys:MONGODB_URL::" }
+              ],
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/rca-backend",
+                  "awslogs-region": "${{ env.AWS_REGION }}",
+                  "awslogs-stream-prefix": "ecs"
+                }
+              }
+            }
+          ],
+          "requiresCompatibilities": ["FARGATE"],
+          "cpu": "256",
+          "memory": "512",
+          "executionRoleArn": "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/ecsTaskExecutionRole",
+          "taskRoleArn": "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/ecsTaskExecutionRole"
+        }
+        EOF
+        )
+        echo "$TASK_DEF" > be-task.json
+        aws ecs register-task-definition --cli-input-json file://be-task.json
 
-      - name: Deploy Backend
-        run: |
-          aws ecs update-service \
-            --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
-            --service ${{ secrets.ECS_BACKEND_SERVICE }} \
-            --force-new-deployment
+    - name: Deploy or Create Backend Service
+      run: |
+        if aws ecs describe-services --cluster ${{ env.ECS_CLUSTER }} --services ${{ env.ECS_SERVICE_BACKEND }} | grep -q "ACTIVE"; then
+          aws ecs update-service --cluster ${{ env.ECS_CLUSTER }} --service ${{ env.ECS_SERVICE_BACKEND }} --task-definition rca-backend --force-new-deployment
+        else
+          aws ecs create-service --cluster ${{ env.ECS_CLUSTER }} --service-name ${{ env.ECS_SERVICE_BACKEND }} --task-definition rca-backend --desired-count 1 --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ env.SUBNET_IDS }}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+            --load-balancers "targetGroupArn=${{ env.BE_TG_ARN }},containerName=rca-backend,containerPort=8000"
+        fi
 
-      - name: Deploy Frontend
-        run: |
-          aws ecs update-service \
-            --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
-            --service ${{ secrets.ECS_FRONTEND_SERVICE }} \
-            --force-new-deployment
+    - name: Register Frontend Task Definition
+      id: register-fe-task
+      run: |
+        TASK_DEF=$(cat <<EOF
+        {
+          "family": "rca-frontend",
+          "networkMode": "awsvpc",
+          "containerDefinitions": [
+            {
+              "name": "rca-frontend",
+              "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}",
+              "cpu": 256,
+              "memory": 512,
+              "portMappings": [{ "containerPort": 80, "hostPort": 80, "protocol": "tcp" }],
+              "essential": true,
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/rca-frontend",
+                  "awslogs-region": "${{ env.AWS_REGION }}",
+                  "awslogs-stream-prefix": "ecs"
+                }
+              }
+            }
+          ],
+          "requiresCompatibilities": ["FARGATE"],
+          "cpu": "256",
+          "memory": "512",
+          "executionRoleArn": "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/ecsTaskExecutionRole",
+          "taskRoleArn": "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/ecsTaskExecutionRole"
+        }
+        EOF
+        )
+        echo "$TASK_DEF" > fe-task.json
+        aws ecs register-task-definition --cli-input-json file://fe-task.json
+
+    - name: Deploy or Create Frontend Service
+      run: |
+        if aws ecs describe-services --cluster ${{ env.ECS_CLUSTER }} --services ${{ env.ECS_SERVICE_FRONTEND }} | grep -q "ACTIVE"; then
+          aws ecs update-service --cluster ${{ env.ECS_CLUSTER }} --service ${{ env.ECS_SERVICE_FRONTEND }} --task-definition rca-frontend --force-new-deployment
+        else
+          aws ecs create-service --cluster ${{ env.ECS_CLUSTER }} --service-name ${{ env.ECS_SERVICE_FRONTEND }} --task-definition rca-frontend --desired-count 1 --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ env.SUBNET_IDS }}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+            --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
+        fi
