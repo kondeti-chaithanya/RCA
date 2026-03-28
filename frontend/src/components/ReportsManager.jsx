@@ -14,6 +14,7 @@ import {
     Shield
 } from 'lucide-react';
 import './ReportsManager.css';
+import { BACKEND_URL } from '../constants';
 
 const ReportsManager = ({ user, initialIncidentId }) => {
     const [incidents, setIncidents] = useState([]);
@@ -23,7 +24,6 @@ const ReportsManager = ({ user, initialIncidentId }) => {
     const [statusFilter, setStatusFilter] = useState('all');
     const [notification, setNotification] = useState(null);
 
-    const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
     const isAdmin = user?.role === 'admin';
 
     useEffect(() => {

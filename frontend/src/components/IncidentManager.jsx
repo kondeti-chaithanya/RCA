@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import './IncidentManager.css';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+import { BACKEND_URL } from '../constants';
 
 const IncidentManager = ({ user, onLogout, onViewChange }) => {
     const isAdmin = user?.role === 'admin';

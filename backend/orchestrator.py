@@ -18,7 +18,10 @@ class InvestigationOrchestrator:
         self.storage = IncidentStorage(config.database)
         self.users = UserStorage(config.database.url if hasattr(config.database, 'url') else None)
         self.integrations = IntegrationStorage(config.database.url if hasattr(config.database, 'url') else None)
-        self.webhooks = WebhookStorage(config.database.url if hasattr(config.database, 'url') else None)
+        self.webhooks = WebhookStorage(
+            db_url=config.database.url if hasattr(config.database, 'url') else None,
+            base_url=config.webhook.base_url
+        )
         self.security = SecurityStorage(config.database.url if hasattr(config.database, 'url') else None)
         self.notifications = NotificationStorage(config.database.url if hasattr(config.database, 'url') else None)
 

@@ -84,6 +84,7 @@ class WebhookConfig(BaseModel):
     host: str = Field("0.0.0.0", description="API host")
     port: int = Field(8000, description="API port")
     enabled: bool = Field(False, description="Enable Alert Receiver API")
+    base_url: str = Field("http://localhost:8000", description="Base URL for generating webhook links (e.g. ALB DNS)")
 
 class DebuggerConfig(BaseModel):
     """Configuration for the multiagent debugger."""

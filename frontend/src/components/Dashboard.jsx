@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import './Dashboard.css';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+import { BACKEND_URL } from '../constants';
 
 const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
     const isAdmin = user?.role === 'admin';

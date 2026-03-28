@@ -12,7 +12,7 @@ import ReportsManager from './components/ReportsManager';
 import './App.css';
 
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '/api';
+import { BACKEND_URL } from './constants';
 
 function App() {
   const [view, setView] = useState(() => localStorage.getItem('rca_view') || 'signup');

@@ -36,6 +36,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 
 import './SystemSettings.css';
+import { BACKEND_URL } from '../constants';
 
 const INTEGRATION_TOOLS = [
     {
@@ -163,9 +164,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setIsSecurityLoading(true);
         try {
             const [keysRes, settingsRes, logsRes] = await Promise.all([
-                fetch('http://localhost:8000/security/keys'),
-                fetch('http://localhost:8000/security/settings'),
-                fetch('http://localhost:8000/security/audit-logs')
+                fetch(`${BACKEND_URL}/security/keys`),
+                fetch(`${BACKEND_URL}/security/settings`),
+                fetch(`${BACKEND_URL}/security/audit-logs`)
             ]);
 
             if (keysRes.ok) setApiKeys(await keysRes.json());
@@ -188,7 +189,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const fetchNotificationChannels = async () => {
         try {
-            const response = await fetch('http://localhost:8000/security/notifications');
+            const response = await fetch(`${BACKEND_URL}/security/notifications`);
             const data = await response.json();
             setNotificationChannels(data);
         } catch (error) {
@@ -199,7 +200,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleSaveChannel = async (e) => {
         e.preventDefault();
         try {
-            const response = await fetch('http://localhost:8000/security/notifications', {
+            const response = await fetch(`${BACKEND_URL}/security/notifications`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -249,7 +250,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleTestChannel = async () => {
         try {
-            const response = await fetch('http://localhost:8000/security/notifications/test', {
+            const response = await fetch(`${BACKEND_URL}/security/notifications/test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -298,7 +299,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         if (!newKeyName.trim()) return;
 
         try {
-            const response = await fetch('http://localhost:8000/security/keys', {
+            const response = await fetch(`${BACKEND_URL}/security/keys`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: newKeyName, user: `${user?.firstName} ${user?.lastName}` })
@@ -348,7 +349,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setSecuritySettings(newSettings); // Optimistic update
 
         try {
-            await fetch('http://localhost:8000/security/settings', {
+            await fetch(`${BACKEND_URL}/security/settings`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(newSettings)
@@ -361,7 +362,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleStartMfaSetup = async () => {
         try {
-            const response = await fetch('http://localhost:8000/security/mfa/setup', {
+            const response = await fetch(`${BACKEND_URL}/security/mfa/setup`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email: user?.email })
@@ -379,7 +380,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleVerifyMfaSetup = async () => {
         setMfaError('');
         try {
-            const response = await fetch('http://localhost:8000/security/mfa/verify', {
+            const response = await fetch(`${BACKEND_URL}/security/mfa/verify`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -437,7 +438,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         document.body.removeChild(link);
 
         // Log the export action (optional client side, but we'll do it via backend if needed)
-        fetch('http://localhost:8000/security/audit-logs/export', { method: 'POST' })
+        fetch(`${BACKEND_URL}/security/audit-logs/export`, { method: 'POST' })
             .catch(err => console.error("Failed to log export action", err));
     };
 
@@ -502,7 +503,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                         });
                     }
 
-                    const response = await fetch('http://localhost:8000/integrations/connect', {
+                    const response = await fetch(`${BACKEND_URL}/integrations/connect`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -533,7 +534,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setTestStatus('loading');
         setStep('testing');
         try {
-            const response = await fetch('http://localhost:8000/integrations/webhook/generate', {
+            const response = await fetch(`${BACKEND_URL}/integrations/webhook/generate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: configData['Webhook Name'] || 'Generic Webhook' })

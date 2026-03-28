@@ -500,8 +500,9 @@ class WebhookStorage:
     """
     Handles generation and persistence of unique webhook tokens.
     """
-    def __init__(self, db_url: Optional[str] = None):
+    def __init__(self, db_url: Optional[str] = None, base_url: str = "http://localhost:8000"):
         self.db_url = db_url
+        self.base_url = base_url.rstrip("/")
         self.db_name = "rca_ai"
         self.local_storage = "webhooks.json"
         self._client = None
@@ -541,7 +542,7 @@ class WebhookStorage:
             "id": webhook_id,
             "name": name,
             "token": token,
-            "url": f"http://localhost:8000/alert/{token}",
+            "url": f"{self.base_url}/api/alert/{token}",
             "created_at": datetime.utcnow().isoformat(),
             "status": "active"
         }
