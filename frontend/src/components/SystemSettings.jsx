@@ -323,7 +323,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const confirmRevokeKey = async (keyId) => {
         try {
-            const response = await fetch(`http://localhost:8000/security/keys/${keyId}`, {
+            const response = await fetch(`${BACKEND_URL}/security/keys/${keyId}`, {
                 method: 'DELETE'
             });
             if (response.ok) {
