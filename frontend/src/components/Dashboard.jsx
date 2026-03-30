@@ -485,7 +485,7 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                                         </div>
                                         <div className="insight-card">
                                             <div className="insight-icon"><AlertCircle size={20} /></div>
-                                            <p>AI suggests checking <strong>{incidents[0]?.service}</strong> for memory leaks.</p>
+                                            <p>AI suggests checking <strong>{incidents[0]?.service || 'system logs'}</strong> for any anomalies.</p>
                                         </div>
                                     </div>
                                 )}
