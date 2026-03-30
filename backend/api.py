@@ -440,6 +440,40 @@ async def get_webhooks():
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     return orchestrator.webhooks.get_webhooks()
 
+@api_router.get("/alert/{token}")
+@api_router.post("/alert/{token}")
+async def receive_alert(token: str, request: Request, background_tasks: BackgroundTasks):
+    """
+    Intake point for external alerts (PagerDuty, CloudWatch, etc.).
+    Verifies the token and initiates an asynchronous investigation.
+    """
+    if not orchestrator: return {"error": "Orchestrator not initialized"}
+    
+    # 1. Verify token
+    if not orchestrator.webhooks.verify_token(token):
+        logger.warning(f"Unauthorized alert attempt with token: {token[:8]}...")
+        return {"error": "Unauthorized", "message": "Invalid webhook token"}
+        
+    # 2. Extract payload
+    try:
+        if request.method == "POST":
+            payload = await request.json()
+        else:
+            payload = dict(request.query_params)
+    except Exception:
+        body = await request.body()
+        payload = {"raw_body": body.decode() if body else "empty-payload"}
+        
+    # 3. Queue investigation
+    logger.info(f"Accepted webhook alert. Token: {token[:8]}... | Queueing investigation.")
+    background_tasks.add_task(orchestrator.investigate, payload)
+    
+    return {
+        "status": "success", 
+        "message": "Alert received and investigation queued",
+        "token_verified": True
+    }
+
 # --- Reporting & Alerting Endpoints ---
 
 @api_router.post("/incidents/{incident_id}/send-alert")
