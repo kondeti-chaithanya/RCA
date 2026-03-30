@@ -191,6 +191,12 @@ def get_env_overrides() -> Dict[str, Any]:
     Format: RCA_SECTION_SUBKEY (e.g. RCA_DATABASE_URL, RCA_LLM_MODEL)
     """
     overrides = {}
+    # List of known sections to guide the split logic
+    valid_sections = [
+        "llm", "phoenix", "observability", "slack", "database", 
+        "webhook", "aws", "newrelic", "datadog", "custom_api"
+    ]
+    
     for key, value in os.environ.items():
         if not key.startswith("RCA_"):
             continue
@@ -199,19 +205,31 @@ def get_env_overrides() -> Dict[str, Any]:
         if not parts:
             continue
             
-        current = overrides
-        for i in range(len(parts) - 1):
-            part = parts[i]
-            if part not in current:
-                current[part] = {}
-            current = current[part]
+        # Detect the section and the subkey
+        section = None
+        subkey = None
         
-        # Mapping specific aliases
-        final_key = parts[-1]
-        if final_key == "apikey": final_key = "api_key"
-        if final_key == "model": final_key = "model_name"
+        # Priority 1: Check if the first part is a multi-word section (e.g., custom_api)
+        if len(parts) > 1 and f"{parts[0]}_{parts[1]}" in valid_sections:
+            section = f"{parts[0]}_{parts[1]}"
+            subkey = "_".join(parts[2:])
+        # Priority 2: Check if the first part is a single-word section (e.g., webhook)
+        elif parts[0] in valid_sections:
+            section = parts[0]
+            subkey = "_".join(parts[1:])
         
-        current[final_key] = value
+        if not section or not subkey:
+            continue
+
+        if section not in overrides:
+            overrides[section] = {}
+            
+        # Mapping specific aliases for common variations
+        if subkey == "apikey": subkey = "api_key"
+        if subkey == "model": subkey = "model_name"
+        if subkey == "baseurl": subkey = "base_url"
+        
+        overrides[section][subkey] = value
         
     return overrides
 
