@@ -1,8 +1,8 @@
-# 🧠 RCA Engine Backend
+# RCA Engine Backend
 
 This directory houses the intelligence and orchestration core of the **Root Cause Analyzer (RCA)** platform. It uses a multi-agent architectural pattern powered by **FastAPI** and **CrewAI**.
 
-## 🚀 Quick Start
+## Quick Start
 
 ### 1. Prerequisite Setup
 Ensure you have Python 3.9+ and a virtual environment activated:
@@ -22,7 +22,7 @@ By default, the API will be available at `http://localhost:8000`.
 
 ---
 
-## 🏗️ Core Architecture & Data Flow
+##  Core Architecture & Data Flow
 
 ### 1. The Orchestration Layer
 This layer handles the outside world and coordinates internal components.
@@ -42,7 +42,7 @@ This layer handles the outside world and coordinates internal components.
 
 ---
 
-## 🤖 2. The AI Reasoning Layer
+## 2. The AI Reasoning Layer
 This is where the actual "Thinking" happens using CrewAI.
 
 #### `crew.py` (The Brain)
@@ -56,7 +56,7 @@ This is where the actual "Thinking" happens using CrewAI.
 
 ---
 
-## 🛠️ 3. The Tooling Layer (`/tools`)
+## 3. The Tooling Layer (`/tools`)
 These are the "Hands" of the AI agents.
 
 #### `enterprise_tools.py`
@@ -65,18 +65,12 @@ These are the "Hands" of the AI agents.
 
 ---
 
-## 💾 4. Persistence Layer (Production-Grade Storage)
+## 4. Persistence Layer (Production-Grade Storage)
 The platform features a **Hybrid Storage Strategy** for development and production:
 1.  **Local Mode (Default)**: Uses JSON files in the `backend/` root (e.g., `incidents.json`).
 2.  **Production Mode (MongoDB)**: When a `database.url` is provided in `config.yaml`, the system automatically shifts all persistence to a MongoDB cluster.
 
-### 🔄 Migrating to MongoDB
-If you are moving from local JSON files to MongoDB Atlas, run the provided migration utility:
-```bash
-cd backend
-python3 scripts/migrate_to_mongo.py
-```
-This will automatically sync your existing incidents, user profiles, and integrations to your cloud cluster.
+
 
 | File | MongoDB Collection | Purpose |
 | :--- | :--- | :--- |
