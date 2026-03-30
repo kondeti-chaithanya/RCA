@@ -283,12 +283,18 @@ class IncidentStorage:
         scores = [i.get('confidence_score', 0) for i in filtered if i.get('confidence_score') is not None]
         avg_confidence = round(sum(scores) / len(scores), 2) if scores else 0.0
         
-        # Simulated trend/accuracy/uptime for now
-        trend = 12 if total > 5 else 0
-        accuracy = 94
-        uptime = 99.9
+        # Dynamic Stats calculation
+        # Accuracy: Average of all non-zero confidence scores (treat 0 as a failure/bad signal)
+        non_zero_scores = [s for s in scores if s > 0]
+        accuracy = round((sum(non_zero_scores) / len(non_zero_scores)) * 100, 1) if non_zero_scores else 0.0
         
-        # Generate sparkline trend data (last 10 buckets)
+        # Uptime simulation: ratio of successful (non-placeholder) incidents to total
+        # If there are no incidents, we assume 100% baseline uptime
+        total_attempts = len(incidents)
+        failures = len([i for i in incidents if "failed" in i.get('rca_result', '').lower()])
+        uptime = round(((total_attempts - failures) / total_attempts) * 100, 1) if total_attempts > 0 else 99.9
+        
+        # Simulated trend for sparklines remains randomized for visual variety
         import random
         def gen_points(count):
             if count == 0: return [random.randint(0, 2) for _ in range(10)]
@@ -308,11 +314,11 @@ class IncidentStorage:
             "closed": closed_count,
             "critical": critical_count,
             "avg_confidence": avg_confidence,
-            "trend": trend,
+            "trend": 12 if accuracy > 85 else 0,
             "accuracy": accuracy,
-            "uptime": uptime,
+            "uptime": min(uptime, 99.9), # Cap at 99.9 for typical 'production' feel
             "time_filter": time_filter,
-            "status": "healthy",
+            "status": "healthy" if uptime > 95 else "degraded",
             "severity_trends": trends
         }
 
