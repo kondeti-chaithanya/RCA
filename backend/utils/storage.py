@@ -690,7 +690,7 @@ class SecurityStorage:
             except Exception: pass
         return self._get_local_data(self.local_logs_storage, [])
 
-    def record_audit_log(self, event: str, user: str, ip: str, status: str = "Successful"):
+    def add_audit_log(self, event: str, user: str, ip: str, status: str = "Successful"):
         # MongoDB Sync
         log_entry = {
             "id": str(uuid.uuid4()),
