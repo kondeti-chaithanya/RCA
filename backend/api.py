@@ -432,6 +432,7 @@ async def get_integrations():
 @api_router.post("/integrations/webhook/generate")
 async def generate_webhook(data: Dict[str, str]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
+    logger.info(f"Generating webhook for: {data.get('name')} | Base URL being used: {orchestrator.webhooks.base_url}")
     return orchestrator.webhooks.generate_webhook(data.get("name", "Generic Webhook"))
 
 @api_router.get("/integrations/webhooks")
