@@ -48,6 +48,7 @@ except Exception as e:
 async def startup_event():
     global orchestrator
     config = load_config()
+    logger.info(f"AIOps Config: Webhook Base URL = {config.webhook.base_url}")
     orchestrator = InvestigationOrchestrator(config)
     logger.info("AIOps Orchestrator initialized")
 
