@@ -2,15 +2,25 @@ name: Deploy RCA Platform to ECS
 
 on:
   push:
-    branches: 
+    branches: [main]
 
 env:
-  AWS_REGION: us-east-1
-  ECR_REPOSITORY_BACKEND: rca-backend
-  ECR_REPOSITORY_FRONTEND: rca-frontend
+  AWS_REGION: ap-south-1
+
+  # ECR
+  ECR_REPOSITORY_BACKEND: rca-backend-image
+  ECR_REPOSITORY_FRONTEND: rca-frontend-image
+
+  # ECS
+  ECS_CLUSTER: rootcause-prod-cluster
   ECS_SERVICE_BACKEND: rca-backend-service
   ECS_SERVICE_FRONTEND: rca-frontend-service
-  ECS_CLUSTER: rca-prod-cluster
+  ECS_TASK_FAMILY_BACKEND: rca-backend-task
+  ECS_TASK_FAMILY_FRONTEND: rca-frontend-task
+
+  # Logs
+  LOG_GROUP_BACKEND: /ecs/rca-backend-log
+  LOG_GROUP_FRONTEND: /ecs/rca-frontend-log
 
 jobs:
   deploy:
@@ -28,7 +38,6 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Fetch Infrastructure Details from SSM
-        id: infra
         run: |
           echo "SUBNET_IDS=$(aws ssm get-parameter --name "/rca/infra/SUBNET_IDS" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
           echo "APP_SG_ID=$(aws ssm get-parameter --name "/rca/infra/APP_SG_ID" --query "Parameter.Value" --output text)" >> $GITHUB_ENV
@@ -50,12 +59,13 @@ jobs:
           docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }} ./frontend
           docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}
 
+      # ---------------- BACKEND ----------------
       - name: Register Backend Task Definition
-        id: register-be-task
+        id: register-be
         run: |
           TASK_DEF=$(cat <<EOF
           {
-            "family": "rca-backend",
+            "family": "${{ env.ECS_TASK_FAMILY_BACKEND }}",
             "networkMode": "awsvpc",
             "containerDefinitions": [
               {
@@ -63,7 +73,7 @@ jobs:
                 "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}",
                 "cpu": 256,
                 "memory": 512,
-                "portMappings": [{ "containerPort": 8000, "hostPort": 8000, "protocol": "tcp" }],
+                "portMappings": [{ "containerPort": 8000, "hostPort": 8000 }],
                 "essential": true,
                 "environment": [
                   { "name": "RCA_AWS_REGION", "value": "${{ env.AWS_REGION }}" },
@@ -76,9 +86,10 @@ jobs:
                 "logConfiguration": {
                   "logDriver": "awslogs",
                   "options": {
-                    "awslogs-group": "/ecs/rca-backend",
+                    "awslogs-group": "${{ env.LOG_GROUP_BACKEND }}",
                     "awslogs-region": "${{ env.AWS_REGION }}",
-                    "awslogs-stream-prefix": "ecs"
+                    "awslogs-stream-prefix": "ecs",
+                    "awslogs-create-group": "true"
                   }
                 }
               }
@@ -91,44 +102,37 @@ jobs:
           }
           EOF
           )
+
           echo "$TASK_DEF" > be-task.json
-          aws ecs register-task-definition --cli-input-json file://be-task.json
+          REVISION=$(aws ecs register-task-definition --cli-input-json file://be-task.json --query 'taskDefinition.revision' --output text)
+          echo "BE_REVISION=$REVISION" >> $GITHUB_ENV
 
-      - name: Deploy or Create Backend Service
+      - name: Deploy Backend Service
         run: |
-          echo "SUBNET_IDS=${{ env.SUBNET_IDS }}"
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',' | tr -d '\n')
-          echo "FINAL SUBNETS=[${CLEAN_SUBNETS}]"
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
 
-          STATUS=$(aws ecs describe-services \
+          aws ecs update-service \
             --cluster ${{ env.ECS_CLUSTER }} \
-            --services ${{ env.ECS_SERVICE_BACKEND }} \
-            --query "services[0].status" \
-            --output text 2>/dev/null || echo "MISSING")
+            --service ${{ env.ECS_SERVICE_BACKEND }} \
+            --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }}:${{ env.BE_REVISION }} \
+            --force-new-deployment || \
 
-          if [ "$STATUS" = "ACTIVE" ]; then
-            aws ecs update-service \
-              --cluster ${{ env.ECS_CLUSTER }} \
-              --service ${{ env.ECS_SERVICE_BACKEND }} \
-              --task-definition rca-backend \
-              --force-new-deployment
-          else
-            aws ecs create-service \
-              --cluster ${{ env.ECS_CLUSTER }} \
-              --service-name ${{ env.ECS_SERVICE_BACKEND }} \
-              --task-definition rca-backend \
-              --desired-count 1 \
-              --launch-type FARGATE \
-              --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
-              --load-balancers "targetGroupArn=${{ env.BE_TG_ARN }},containerName=rca-backend,containerPort=8000"
-          fi
+          aws ecs create-service \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --service-name ${{ env.ECS_SERVICE_BACKEND }} \
+            --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }}:${{ env.BE_REVISION }} \
+            --desired-count 1 \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+            --load-balancers "targetGroupArn=${{ env.BE_TG_ARN }},containerName=rca-backend,containerPort=8000"
 
+      # ---------------- FRONTEND ----------------
       - name: Register Frontend Task Definition
-        id: register-fe-task
+        id: register-fe
         run: |
           TASK_DEF=$(cat <<EOF
           {
-            "family": "rca-frontend",
+            "family": "${{ env.ECS_TASK_FAMILY_FRONTEND }}",
             "networkMode": "awsvpc",
             "containerDefinitions": [
               {
@@ -136,14 +140,15 @@ jobs:
                 "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}",
                 "cpu": 256,
                 "memory": 512,
-                "portMappings": [{ "containerPort": 80, "hostPort": 80, "protocol": "tcp" }],
+                "portMappings": [{ "containerPort": 80, "hostPort": 80 }],
                 "essential": true,
                 "logConfiguration": {
                   "logDriver": "awslogs",
                   "options": {
-                    "awslogs-group": "/ecs/rca-frontend",
+                    "awslogs-group": "${{ env.LOG_GROUP_FRONTEND }}",
                     "awslogs-region": "${{ env.AWS_REGION }}",
-                    "awslogs-stream-prefix": "ecs"
+                    "awslogs-stream-prefix": "ecs",
+                    "awslogs-create-group": "true"
                   }
                 }
               }
@@ -156,33 +161,26 @@ jobs:
           }
           EOF
           )
+
           echo "$TASK_DEF" > fe-task.json
-          aws ecs register-task-definition --cli-input-json file://fe-task.json
+          REVISION=$(aws ecs register-task-definition --cli-input-json file://fe-task.json --query 'taskDefinition.revision' --output text)
+          echo "FE_REVISION=$REVISION" >> $GITHUB_ENV
 
-      - name: Deploy or Create Frontend Service
+      - name: Deploy Frontend Service
         run: |
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',' | tr -d '\n')
-          echo "FINAL SUBNETS=[${CLEAN_SUBNETS}]"
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
 
-          STATUS=$(aws ecs describe-services \
+          aws ecs update-service \
             --cluster ${{ env.ECS_CLUSTER }} \
-            --services ${{ env.ECS_SERVICE_FRONTEND }} \
-            --query "services[0].status" \
-            --output text 2>/dev/null || echo "MISSING")
+            --service ${{ env.ECS_SERVICE_FRONTEND }} \
+            --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }}:${{ env.FE_REVISION }} \
+            --force-new-deployment || \
 
-          if [ "$STATUS" = "ACTIVE" ]; then
-            aws ecs update-service \
-              --cluster ${{ env.ECS_CLUSTER }} \
-              --service ${{ env.ECS_SERVICE_FRONTEND }} \
-              --task-definition rca-frontend \
-              --force-new-deployment
-          else
-            aws ecs create-service \
-              --cluster ${{ env.ECS_CLUSTER }} \
-              --service-name ${{ env.ECS_SERVICE_FRONTEND }} \
-              --task-definition rca-frontend \
-              --desired-count 1 \
-              --launch-type FARGATE \
-              --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
-              --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
-          fi
+          aws ecs create-service \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --service-name ${{ env.ECS_SERVICE_FRONTEND }} \
+            --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }}:${{ env.FE_REVISION }} \
+            --desired-count 1 \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+            --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
