@@ -86,6 +86,9 @@ class WebhookConfig(BaseModel):
     enabled: bool = Field(False, description="Enable Alert Receiver API")
     base_url: str = Field("http://localhost:8000", description="Base URL for generating webhook links (e.g. ALB DNS)")
 
+    class Config:
+        populate_by_name = True
+
 class DebuggerConfig(BaseModel):
     """Configuration for the multiagent debugger."""
     log_paths: List[str] = Field(default_factory=list, description="Paths to log files")
@@ -104,6 +107,9 @@ class DebuggerConfig(BaseModel):
     analysis_mode: Optional[str] = Field(None, description="Log analysis mode: frequent, latest, or all")
     time_window_hours: Optional[int] = Field(None, description="Time window (in hours) for log analysis")
     max_lines: Optional[int] = Field(None, description="Maximum number of log lines to analyze")
+
+    class Config:
+        populate_by_name = True
 
 def find_config_file() -> Optional[str]:
     """
@@ -229,7 +235,9 @@ def get_env_overrides() -> Dict[str, Any]:
         if subkey == "model": subkey = "model_name"
         if subkey == "baseurl": subkey = "base_url"
         
-        overrides[section][subkey] = value
+        # Defensive check: Only apply if value is NOT an empty string
+        if value and value.strip():
+            overrides[section][subkey] = value
         
     return overrides
 
