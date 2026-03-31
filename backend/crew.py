@@ -21,7 +21,8 @@ from tools.enterprise_tools import (
     create_newrelic_tools,
     create_datadog_tools,
     create_custom_api_tools,
-    create_unified_log_tool
+    create_unified_log_tool,
+    create_unified_trace_tool
 )
 from utils import set_crewai_env_vars, get_env_var_name_for_provider, get_verbose_flag
 
@@ -75,7 +76,9 @@ class DebuggerCrew:
         self.obs_config = getattr(config, 'observability', {}).model_dump() if hasattr(config, 'observability') else {}
         self.prometheus_tools = create_prometheus_tools(self.obs_config)
         self.kubernetes_tools = create_kubernetes_tools(self.obs_config)
-        self.trace_tools = create_trace_tools(self.obs_config)
+        # Multi-provider tracing support
+        full_config_dict = config.model_dump() if hasattr(config, 'model_dump') else config
+        self.trace_tools = create_unified_trace_tool(full_config_dict)
         
         # Enterprise Observability Tools
         self.aws_config = getattr(config, 'aws', {}).model_dump() if hasattr(config, 'aws') else {}
