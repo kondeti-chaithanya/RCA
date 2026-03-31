@@ -469,7 +469,7 @@ async def get_webhooks(email: str):
     return orchestrator.webhooks.get_webhooks(email)
 
 @api_router.post("/integrations/webhook/generate")
-async def generate_webhook(data: Dict[str, str]):
+async def generate_webhook(data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     email = data.get("email")
     if not email: return {"error": "Owner email required"}

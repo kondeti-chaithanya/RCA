@@ -1,13 +1,56 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from crewai import Agent
 from crewai.tools import BaseTool
 from utils import get_verbose_flag, create_crewai_llm, get_agent_llm_config
+from providers.local_provider import DefaultLocalProvider
 
-class MetricsAgent:
+
+class ProviderFallbackMixin:
+    """Shared provider-aware fallback behavior for observability agents."""
+
+    def _build_runtime_context(self, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        merged = dict(getattr(self, 'runtime_context', {}) or {})
+        if context:
+            merged.update(context)
+        return merged
+
+    def fetch_metrics_with_fallback(self, provider=None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        merged_context = self._build_runtime_context(context)
+        if provider is not None:
+            try:
+                provider_metrics = provider.fetch_metrics(merged_context) or {}
+                if provider_metrics.get("records"):
+                    provider_metrics.setdefault("fallback_used", False)
+                    return provider_metrics
+            except Exception as exc:
+                merged_context["provider_metrics_error"] = str(exc)
+
+        fallback = DefaultLocalProvider(self.config).fetch_metrics(merged_context)
+        fallback["fallback_used"] = True
+        return fallback
+
+    def fetch_traces_with_fallback(self, provider=None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        merged_context = self._build_runtime_context(context)
+        if provider is not None:
+            try:
+                provider_traces = provider.fetch_traces(merged_context) or {}
+                if provider_traces.get("records"):
+                    provider_traces.setdefault("fallback_used", False)
+                    return provider_traces
+            except Exception as exc:
+                merged_context["provider_trace_error"] = str(exc)
+
+        fallback = DefaultLocalProvider(self.config).fetch_traces(merged_context)
+        fallback["fallback_used"] = True
+        return fallback
+
+
+class MetricsAgent(ProviderFallbackMixin):
     """Agent that queries metrics from Prometheus."""
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config
+        self.runtime_context = getattr(config, 'runtime_context', {}) if hasattr(config, 'runtime_context') else config.get("runtime_context", {}) if hasattr(config, 'get') else {}
         if hasattr(config, 'llm'):
             self.llm_config = config.llm
         else:
@@ -33,8 +76,9 @@ class MetricsAgent:
             max_iter=3,
             memory=False,
             instructions="""
-            Use your tools to query Prometheus metrics. 
-            Identify spikes in CPU, Memory, or HTTP 5xx error rates.
+            Prefer provider-backed metrics in the runtime alert context when they are available.
+            Otherwise use the existing Prometheus/New Relic/Datadog/CloudWatch tools.
+            Identify spikes in CPU, Memory, latency, or HTTP 5xx error rates.
             Return a structured summary of the metrics evidence.
             """
         )
@@ -77,6 +121,7 @@ class TraceAgent:
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config
+        self.runtime_context = getattr(config, 'runtime_context', {}) if hasattr(config, 'runtime_context') else config.get("runtime_context", {}) if hasattr(config, 'get') else {}
         if hasattr(config, 'llm'):
             self.llm_config = config.llm
         else:

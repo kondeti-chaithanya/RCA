@@ -1,10 +1,18 @@
 import asyncio
+import json
 import logging
 from typing import Dict, Any
+
+from agents.code_agent import CodeAgent
+from agents.log_agent import LogAgent
+from agents.observability_agents import MetricsAgent, TraceAgent
+from providers import create_provider
+from tools.github_tool import GitHubCodeFetcher
 from utils.notifiers import NotificationManager
 from utils.storage import IncidentStorage, UserStorage, IntegrationStorage, WebhookStorage, SecurityStorage, NotificationStorage
 
 logger = logging.getLogger(__name__)
+
 
 class InvestigationOrchestrator:
     """
@@ -32,25 +40,33 @@ class InvestigationOrchestrator:
         # Mapping frontend tool IDs to Backend Config fields
         if 'aws' in saved:
             cfg = saved['aws']['config']
-            if not self.config.aws.access_key_id: self.config.aws.access_key_id = cfg.get('awsAccessKey')
-            if not self.config.aws.secret_access_key: self.config.aws.secret_access_key = cfg.get('awsSecretKey')
-            if self.config.aws.region == 'us-east-1': # Only overwrite if default or not set
-                 self.config.aws.region = cfg.get('awsRegion', 'us-east-1')
-            if not self.config.aws.webhook_secret: self.config.aws.webhook_secret = cfg.get('awsWebhookSecretOptional')
+            if not self.config.aws.access_key_id:
+                self.config.aws.access_key_id = cfg.get('awsAccessKey')
+            if not self.config.aws.secret_access_key:
+                self.config.aws.secret_access_key = cfg.get('awsSecretKey')
+            if self.config.aws.region == 'us-east-1':  # Only overwrite if default or not set
+                self.config.aws.region = cfg.get('awsRegion', 'us-east-1')
+            if not self.config.aws.webhook_secret:
+                self.config.aws.webhook_secret = cfg.get('awsWebhookSecretOptional')
             
         if 'newrelic' in saved:
             cfg = saved['newrelic']['config']
-            if not self.config.newrelic.account_id: self.config.newrelic.account_id = cfg.get('nrAccountId')
-            if not self.config.newrelic.api_key: self.config.newrelic.api_key = cfg.get('nrApiKey')
-            if not self.config.newrelic.webhook_secret: self.config.newrelic.webhook_secret = cfg.get('newrelicWebhookSecretOptional')
+            if not self.config.newrelic.account_id:
+                self.config.newrelic.account_id = cfg.get('nrAccountId')
+            if not self.config.newrelic.api_key:
+                self.config.newrelic.api_key = cfg.get('nrApiKey')
+            if not self.config.newrelic.webhook_secret:
+                self.config.newrelic.webhook_secret = cfg.get('newrelicWebhookSecretOptional')
 
         if 'prometheus' in saved:
             self.config.observability.prometheus_url = saved['prometheus']['config'].get('prometheusUrl')
 
         if 'datadog' in saved:
             cfg = saved['datadog']['config']
-            if not self.config.datadog.api_key: self.config.datadog.api_key = cfg.get('ddApiKey')
-            if not self.config.datadog.app_key: self.config.datadog.app_key = cfg.get('ddAppKey')
+            if not self.config.datadog.api_key:
+                self.config.datadog.api_key = cfg.get('ddApiKey')
+            if not self.config.datadog.app_key:
+                self.config.datadog.app_key = cfg.get('ddAppKey')
             if self.config.datadog.api_url == 'https://api.datadoghq.com':
                 self.config.datadog.api_url = cfg.get('ddApiUrl', 'https://api.datadoghq.com')
 
@@ -77,8 +93,9 @@ class InvestigationOrchestrator:
         """
         Main orchestration loop for a single alert, scoped to an owner.
         """
-        alert_name = alert_data.get('labels', {}).get('alertname', 'Unknown Alert')
-        service = alert_data.get('labels', {}).get('service', 'unknown-service')
+        alert_context = self._extract_alert_context(alert_data)
+        alert_name = alert_context.get('alert_name', 'Unknown Alert')
+        service = alert_context.get('service', 'unknown-service')
         description = alert_data.get('annotations', {}).get('description', 'No description provided')
         
         logger.info(f"Starting investigation for: {alert_name} in {service}")
@@ -137,7 +154,6 @@ class InvestigationOrchestrator:
             
         except Exception as e:
             logger.error(f"Failed investigation for {alert_name}: {str(e)}", exc_info=True)
-            # Store a placeholder incident even on failure so the user sees something
             incident_id = self.storage.save_incident(
                 alert_name=alert_name,
                 service=service,
