@@ -1,4 +1,5 @@
 import os
+import logging
 from typing import List, Optional, Dict, Any, Union
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from utils.constants import ENV_VARS, DEFAULT_API_BASES
 
 # Load environment variables from .env file
 load_dotenv()
+logger = logging.getLogger(__name__)
 
 class LLMConfig(BaseModel):
     """Configuration for the LLM provider."""
@@ -282,6 +284,13 @@ def load_config(config_path: str = None) -> DebuggerConfig:
 
     # 3. Apply RCA_ environment overrides (Precedence: Env > YAML)
     env_overrides = get_env_overrides()
+    
+    # Trace detected env overrides for debugging
+    for section, subkeys in env_overrides.items():
+        for subkey, val in subkeys.items():
+            masked = f"{val[:5]}..." if val and len(val) > 5 else "SET"
+            logger.info(f"DEBUG: Found Env Override: RCA_{section.upper()}_{subkey.upper()} = {masked}")
+            
     config_data = deep_merge(config_data, env_overrides)
     
     # 4. Handle Legacy Provider-specific API Key Overrides (Backward Compatibility)
