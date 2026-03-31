@@ -5,6 +5,11 @@ import uuid
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 import pymongo
+try:
+    import dns
+    HAS_DNS = True
+except ImportError:
+    HAS_DNS = False
 
 logger = logging.getLogger(__name__)
 
@@ -375,6 +380,11 @@ class UserStorage:
             
         if not self._client:
             try:
+                # Critical check for Atlas protocol support
+                if "+srv" in self.db_url and not HAS_DNS:
+                    logger.error("CRITICAL: MongoDB Atlas connection requires 'dnspython' package. Please run: pip install dnspython")
+                    return None
+                    
                 # Add timeouts to prevent long hangs (especially with Atlas)
                 self._client = pymongo.MongoClient(
                     self.db_url, 
@@ -386,7 +396,7 @@ class UserStorage:
                 self._client.admin.command('ping')
                 logger.info(f"Successfully connected to MongoDB for {collection_name}")
             except Exception as e:
-                logger.error(f"CRITICAL: MongoDB connection failed: {e}")
+                logger.error(f"CRITICAL: MongoDB connection failed for {collection_name}: {e}")
                 self._client = None
                 return None
                 
