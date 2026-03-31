@@ -332,9 +332,9 @@ class IncidentStorage:
             "severity_trends": trends
         }
 
-    def get_service_health(self) -> List[Dict[str, Any]]:
+    def get_service_health(self, owner_email: str) -> List[Dict[str, Any]]:
         """Aggregates health status by service."""
-        incidents = self.get_incidents()
+        incidents = self.get_incidents(owner_email)
         services = {}
         
         for inc in incidents:
@@ -675,18 +675,20 @@ class SecurityStorage:
             self._save_local_data(self.local_keys_storage, keys)
         return new_key
 
-    def revoke_api_key(self, key_id: str) -> bool:
-        keys = self.get_api_keys()
+    def revoke_api_key(self, key_id: str, owner_email: str) -> bool:
+        keys = self.get_api_keys(owner_email)
         updated_keys = [k for k in keys if k['id'] != key_id]
         if len(updated_keys) < len(keys):
             # MongoDB Sync
             collection = self._get_collection("api_keys")
             if collection is not None:
                 try:
-                    collection.delete_one({'id': key_id})
+                    collection.delete_one({'id': key_id, 'owner_email': owner_email})
                 except Exception: pass
 
-            self._save_local_data(self.local_keys_storage, updated_keys)
+            all_keys = self._get_local_data(self.local_keys_storage, {})
+            all_keys[owner_email] = updated_keys
+            self._save_local_data(self.local_keys_storage, all_keys)
             return True
         return False
 
@@ -759,7 +761,7 @@ class SecurityStorage:
 
         # Only save locally if Mongo is NOT configured
         if not self.db_url:
-            logs = self.get_audit_logs()
+            logs = self.get_audit_logs(owner_email)
             logs.append(log_entry)
             self._save_local_data(self.local_logs_storage, logs)
         return log_entry
@@ -832,15 +834,15 @@ class NotificationStorage(SecurityStorage):
         self._save_channels_local(channel_data)
         return channel_data
 
-    def delete_channel(self, channel_id: str) -> bool:
-        channels = self.get_channels()
+    def delete_channel(self, channel_id: str, owner_email: str) -> bool:
+        channels = self.get_channels(owner_email)
         updated = [c for c in channels if c['id'] != channel_id]
         if len(updated) < len(channels):
             # MongoDB Sync
             collection = self._get_collection("notifications")
             if collection is not None:
                 try:
-                    collection.delete_one({'id': channel_id})
+                    collection.delete_one({'id': channel_id, 'owner_email': owner_email})
                     return True
                 except Exception: pass
 
@@ -850,8 +852,8 @@ class NotificationStorage(SecurityStorage):
             return True
         return False
 
-    def toggle_channel(self, channel_id: str, active: bool) -> bool:
-        channels = self.get_channels()
+    def toggle_channel(self, channel_id: str, active: bool, owner_email: str) -> bool:
+        channels = self.get_channels(owner_email)
         found = False
         for c in channels:
             if c['id'] == channel_id:
@@ -863,7 +865,7 @@ class NotificationStorage(SecurityStorage):
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
-                collection.update_one({'id': channel_id}, {'$set': {'active': active}})
+                collection.update_one({'id': channel_id, 'owner_email': owner_email}, {'$set': {'active': active}})
                 return True
             except Exception: pass
 

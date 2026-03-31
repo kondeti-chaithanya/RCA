@@ -175,7 +175,7 @@ async def resolve_all_incidents(data: Dict[str, str], request: Request):
 @api_router.get("/health/services")
 async def get_service_health(email: str):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.storage.get_service_health() # Service health is currently global/shared
+    return orchestrator.storage.get_service_health(email) # Service health is scoped to user incidents
 
 @api_router.get("/health")
 async def health():
@@ -320,11 +320,14 @@ async def generate_api_key(data: Dict[str, str], request: Request):
     return new_key
 
 @api_router.delete("/security/keys/{key_id}")
-async def revoke_security_key(key_id: str, request: Request):
+async def revoke_security_key(key_id: str, data: Dict[str, str], request: Request):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
-    if orchestrator.security.revoke_api_key(key_id):
+    email = data.get("email")
+    if not email: return {"error": "Email context required"}
+    
+    if orchestrator.security.revoke_api_key(key_id, email):
         orchestrator.security.add_audit_log(
-            event="Key Revoked", user="Admin", ip=request.client.host, status="Deleted"
+            event="Key Revoked", user="Admin", ip=request.client.host, owner_email=email, status="Deleted"
         )
         return {"status": "success"}
     return {"error": "Key not found"}
@@ -342,17 +345,19 @@ async def save_notification_channel(data: Dict[str, Any]):
     return orchestrator.notifications.save_channel(data, email)
 
 @api_router.delete("/security/notifications/{channel_id}")
-async def delete_notification_channel(channel_id: str):
+async def delete_notification_channel(channel_id: str, data: Dict[str, str]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
-    if orchestrator.notifications.delete_channel(channel_id):
+    email = data.get("email")
+    if orchestrator.notifications.delete_channel(channel_id, email):
         return {"status": "success"}
     return {"error": "Channel not found"}
 
 @api_router.patch("/security/notifications/{channel_id}/toggle")
-async def toggle_notification_channel(channel_id: str, data: Dict[str, bool]):
+async def toggle_notification_channel(channel_id: str, data: Dict[str, Any]):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     active = data.get("active", True)
-    if orchestrator.notifications.toggle_channel(channel_id, active):
+    email = data.get("email")
+    if orchestrator.notifications.toggle_channel(channel_id, active, email):
         return {"status": "success"}
     return {"error": "Channel not found"}
 
@@ -539,7 +544,10 @@ async def send_incident_alert(incident_id: str, data: Dict[str, str], request: R
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     
     # Verify incident exists
-    incidents = orchestrator.storage.get_incidents()
+    email = data.get("email")
+    if not email: return {"error": "Email context required"}
+    
+    incidents = orchestrator.storage.get_incidents(email)
     incident = next((i for i in incidents if i['id'] == incident_id), None)
     if not incident:
         return {"error": "Incident not found"}
@@ -550,11 +558,12 @@ async def send_incident_alert(incident_id: str, data: Dict[str, str], request: R
         event=f"Alert Sent for Incident {incident_id}",
         user=user,
         ip=request.client.host,
+        owner_email=email,
         status="Successful"
     )
     
     # Broadcast to notification channels
-    channels = orchestrator.notifications.get_channels()
+    channels = orchestrator.notifications.get_channels(email)
     from utils.notifiers import NotificationManager
     nm = NotificationManager(channels)
     nm.broadcast(
@@ -567,10 +576,10 @@ async def send_incident_alert(incident_id: str, data: Dict[str, str], request: R
     return {"status": "success", "message": "Alert broadcasted to all active channels"}
 
 @api_router.get("/incidents/{incident_id}/report")
-async def get_incident_report(incident_id: str):
+async def get_incident_report(incident_id: str, email: str):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
     
-    incidents = orchestrator.storage.get_incidents()
+    incidents = orchestrator.storage.get_incidents(email)
     incident = next((i for i in incidents if i['id'] == incident_id), None)
     if not incident:
         return {"error": "Incident not found"}
