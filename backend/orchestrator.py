@@ -25,9 +25,9 @@ class InvestigationOrchestrator:
         self.security = SecurityStorage(config.database.url if hasattr(config.database, 'url') else None)
         self.notifications = NotificationStorage(config.database.url if hasattr(config.database, 'url') else None)
 
-    def _apply_integrations_to_config(self):
-        """Map connected tool credentials to DebuggerConfig fields."""
-        saved = self.integrations.get_integrations()
+    def _apply_integrations_to_config(self, owner_email: str):
+        """Map connected tool credentials to DebuggerConfig fields for a specific owner."""
+        saved = self.integrations.get_integrations(owner_email)
         
         # Mapping frontend tool IDs to Backend Config fields
         if 'aws' in saved:
@@ -62,10 +62,9 @@ class InvestigationOrchestrator:
             self.config.custom_api.api_key = cfg.get('apiKey')
             self.config.custom_api.auth_prefix = cfg.get('authPrefix', 'Bearer')
 
-    @property
-    def crew(self):
-        """Always apply fresh integrations before returning/creating the crew."""
-        self._apply_integrations_to_config()
+    def get_crew(self, owner_email: str):
+        """Always apply fresh integrations for the owner before returning/creating the crew."""
+        self._apply_integrations_to_config(owner_email)
         # Re-initialize crew to pick up latest config changes from UI/Env
         try:
             from crew import DebuggerCrew
@@ -74,9 +73,9 @@ class InvestigationOrchestrator:
             logger.error(f"Failed to initialize DebuggerCrew: {str(e)}")
             raise e
         
-    async def investigate(self, alert_data: Dict[str, Any]):
+    async def investigate(self, alert_data: Dict[str, Any], owner_email: str = "system"):
         """
-        Main orchestration loop for a single alert.
+        Main orchestration loop for a single alert, scoped to an owner.
         """
         alert_name = alert_data.get('labels', {}).get('alertname', 'Unknown Alert')
         service = alert_data.get('labels', {}).get('service', 'unknown-service')
@@ -90,7 +89,8 @@ class InvestigationOrchestrator:
                 alert_name=alert_name,
                 service=service,
                 payload=alert_data,
-                result="Verification Successful: Webhook endpoint is correctly receiving and processing signals."
+                result="Verification Successful: Webhook endpoint is correctly receiving and processing signals.",
+                owner_email=owner_email
             )
             logger.info(f"Test alert verified. Incident ID: {incident_id}")
             return incident_id
@@ -107,10 +107,10 @@ class InvestigationOrchestrator:
             question += "\n\nPlease check if the current issue matches the historical pattern or if it is a new root cause."
 
         try:
-            # 2. Run the Multi-Agent Crew (Lazy loaded via property)
+            # 2. Run the Multi-Agent Crew
             loop = asyncio.get_event_loop()
             # If crew initialization fails, this will throw
-            crew_instance = self.crew 
+            crew_instance = self.get_crew(owner_email) 
             result_str = await loop.run_in_executor(None, crew_instance.debug, question)
             
             # 3. Store Incident
@@ -118,11 +118,12 @@ class InvestigationOrchestrator:
                 alert_name=alert_name,
                 service=service,
                 payload=alert_data,
-                result=result_str
+                result=result_str,
+                owner_email=owner_email
             )
             
             # 4. Notify all active channels
-            active_channels = self.notifications.get_channels()
+            active_channels = self.notifications.get_channels(owner_email)
             nm = NotificationManager(active_channels)
             nm.broadcast(
                 alert_name=alert_name,
@@ -141,10 +142,12 @@ class InvestigationOrchestrator:
                 alert_name=alert_name,
                 service=service,
                 payload=alert_data,
-                result=f"Investigation failed: {str(e)}. Please check system logs."
+                result=f"Investigation failed: {str(e)}. Please check system logs.",
+                owner_email=owner_email
             )
-            if self.notifications.get_channels():
-                nm = NotificationManager(self.notifications.get_channels())
+            channels = self.notifications.get_channels(owner_email)
+            if channels:
+                nm = NotificationManager(channels)
                 nm.broadcast(alert_name, service, f"Investigation failed: {str(e)}", incident_id)
             return incident_id
 
