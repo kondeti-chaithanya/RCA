@@ -224,7 +224,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleDeleteChannel = async (id) => {
         try {
             const response = await fetch(`${BACKEND_URL}/security/notifications/${id}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: user.email })
             });
             if (response.ok) {
                 fetchNotificationChannels();
@@ -258,7 +260,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
             const response = await fetch(`${BACKEND_URL}/security/notifications/${id}/toggle`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ active })
+                body: JSON.stringify({ active, email: user.email })
             });
             if (response.ok) {
                 fetchNotificationChannels();

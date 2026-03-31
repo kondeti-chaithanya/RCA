@@ -97,7 +97,7 @@ class InvestigationOrchestrator:
 
         # 1. Convert alert data to a structured question for the crew
         # Search for historical knowledge (Previous RCA for the same issue)
-        historical_rca = self.storage.get_last_rca_by_name(alert_name)
+        historical_rca = self.storage.get_last_rca_by_name(alert_name, owner_email)
         
         question = f"Alert: {alert_name}. Service: {service}. Description: {description}. Please investigate the root cause."
         

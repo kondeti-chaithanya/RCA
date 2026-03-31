@@ -202,14 +202,14 @@ class IncidentStorage:
             # Fallback to local file if MongoDB fails
             self._save_to_file(data)
 
-    def get_last_rca_by_name(self, alert_name: str) -> Optional[str]:
-        """Retrieves the most recent RCA result for a specific alert name."""
+    def get_last_rca_by_name(self, alert_name: str, owner_email: str) -> Optional[str]:
+        """Retrieves the most recent RCA result for a given alert name, scoped to an owner."""
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
-                # Find the last resolved incident with this alert name
+                # Find the last resolved incident with this alert name for THIS owner
                 last = collection.find_one(
-                    {"alert_name": alert_name, "status": "closed"},
+                    {"alert_name": alert_name, "status": "closed", "owner_email": owner_email},
                     sort=[("timestamp", -1)]
                 )
                 if last:
@@ -223,7 +223,7 @@ class IncidentStorage:
                 if os.path.exists(self.local_storage):
                     with open(self.local_storage, 'r') as f:
                         incidents = json.load(f)
-                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed']
+                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed' and i.get('owner_email') == owner_email]
                         if relevant:
                             relevant.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
                             return relevant[0].get('rca_result')
