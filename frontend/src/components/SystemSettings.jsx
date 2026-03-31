@@ -580,10 +580,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     };
 
     const sendTestPayload = async () => {
-        if (!generatedWebhook) return;
+        if (!generatedWebhook || !generatedWebhook.token) return;
         setTestPayloadStatus('sending');
         try {
-            const response = await fetch(generatedWebhook.url, {
+            // Using relative path via BACKEND_URL to avoid CORS/Mixed Content issues
+            const testUrl = `${BACKEND_URL}/alert/${generatedWebhook.token}`;
+            const response = await fetch(testUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -591,8 +593,15 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                     status: "firing",
                     alerts: [{
                         status: "firing",
-                        labels: { alertname: "ConnectionTest", severity: "info", service: "webhook-tester" },
-                        annotations: { summary: "Test payload from RCA Integration Wizard", description: "Verification successful!" },
+                        labels: {
+                            alertname: "ConnectionTest",
+                            severity: "info",
+                            service: "webhook-tester"
+                        },
+                        annotations: {
+                            summary: "Test payload from RCA Integration Wizard",
+                            description: "If you see this, the RCA engine successfully received your signal!"
+                        },
                         startsAt: new Date().toISOString()
                     }]
                 })
@@ -834,10 +843,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                                 <div className="success-icon">
                                     {testPayloadStatus === 'success' ? <CheckCircle2 size={80} color="#00FFCA" /> : <Zap size={80} color="#7C3AED" />}
                                 </div>
-                                <h1>{testPayloadStatus === 'success' ? 'Connection Verified!' : 'Step 3: Verification'}</h1>
+                                <h1>{testPayloadStatus === 'success' ? 'Connection Verified!' : testPayloadStatus === 'error' ? 'Transmission Failed' : 'Step 3: Verification'}</h1>
                                 <p>{testPayloadStatus === 'success'
                                     ? 'Your endpoint is successfully receiving signals. You are all set!'
-                                    : 'Endpoint generated. Now let\'s verify the connection by sending a test payload.'}</p>
+                                    : testPayloadStatus === 'error'
+                                        ? 'Unable to reach the endpoint. Please check your network or try again.'
+                                        : 'Endpoint generated. Now let\'s verify the connection by sending a test payload.'}</p>
 
                                 {selectedTool.id === 'webhook' && (
                                     <div className="generated-webhook-box">
@@ -866,8 +877,8 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                                 <div className="verification-actions">
                                     {selectedTool.id === 'webhook' ? (
                                         testPayloadStatus !== 'success' ? (
-                                            <button className="test-payload-btn" onClick={sendTestPayload} disabled={testPayloadStatus === 'sending'}>
-                                                {testPayloadStatus === 'sending' ? 'Sending...' : 'Send Test Alert'}
+                                            <button className={`test-payload-btn ${testPayloadStatus === 'error' ? 'retry' : ''}`} onClick={sendTestPayload} disabled={testPayloadStatus === 'sending'}>
+                                                {testPayloadStatus === 'sending' ? 'Sending...' : testPayloadStatus === 'error' ? 'Retry Test Signal' : 'Send Test Alert'}
                                                 {testPayloadStatus === 'sending' ? <Loader2 className="animate-spin" size={18} /> : <Activity size={18} />}
                                             </button>
                                         ) : (
