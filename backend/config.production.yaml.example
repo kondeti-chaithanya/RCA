@@ -1,0 +1,44 @@
+# Production configuration example for the RCA backend
+# Point MULTIAGENT_DEBUGGER_CONFIG at a real copy of this file or rename it to config.production.yaml.
+
+log_paths:
+  - /var/log/app/application.log
+  - /var/log/nginx/error.log
+
+code_path: /srv/app
+
+llm:
+  provider: openai
+  model: gpt-4o-mini
+  temperature: 0.1
+
+webhook:
+  enabled: true
+  host: 0.0.0.0
+  port: 8000
+  base_url: https://your-alb-dns-name.us-east-1.elb.amazonaws.com
+
+database:
+  url: mongodb://username:password@mongodb-host:27017/rca_ai
+
+observability:
+  prometheus_url: http://prometheus.monitoring.svc.cluster.local:9090
+  jaeger_url: http://jaeger-query.monitoring.svc.cluster.local:16686
+  kubeconfig: /app/.kube/config
+
+aws:
+  region: us-east-1
+
+datadog:
+  api_url: https://api.datadoghq.com
+
+newrelic: {}
+
+github:
+  default_repo: your-org/your-service-repo
+  default_ref: main
+
+verbose: false
+analysis_mode: frequent
+time_window_hours: 24
+max_lines: 10000

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "a3f5132b-376e-4e95-96f5-fa6df5d190be",
+    "timestamp": "2026-03-31T11:18:26.928347",
+    "alert_name": "ConnectionTest",
+    "service": "payment-service",
+    "status": "open",
+    "priority": "P3",
+    "severity": "Low",
+    "confidence_score": 0.86,
+    "alert_payload": {
+      "annotations": {
+        "description": "Connectivity validation from production smoke test"
+      },
+      "labels": {
+        "alertname": "ConnectionTest",
+        "provider": "prometheus",
+        "service": "payment-service",
+        "environment": "prod"
+      }
+    },
+    "rca_result": "Verification Successful: Webhook endpoint is correctly receiving and processing signals."
+  }
+]

@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from typing import Dict, Any, List, Optional
@@ -15,6 +16,7 @@ from agents.observability_agents import MetricsAgent, KubernetesAgent, TraceAgen
 from tools.log_tools import create_enhanced_grep_logs_tool, create_enhanced_filter_logs_tool, create_enhanced_extract_stack_traces_tool, create_error_pattern_analysis_tool, create_intelligent_error_analysis_tool
 from tools.code_tools import create_find_api_handlers_tool, create_find_dependencies_tool, create_find_error_handlers_tool, create_directory_language_analyzer_tool, create_smart_multilang_search_tool, create_error_pattern_analyzer_tool
 from tools.flowchart_tool import create_error_flowchart_tool, create_system_flowchart_tool, create_decision_flowchart_tool, create_sequence_flowchart_tool, create_debugging_storyboard_tool, create_clean_mermaid_tool, create_comprehensive_debugging_flowchart_tool
+from tools.github_tool import create_github_tools
 from tools.observability_tools import create_prometheus_tools, create_kubernetes_tools, create_trace_tools
 from tools.enterprise_tools import (
     create_cloudwatch_tools,
@@ -40,6 +42,8 @@ class DebuggerCrew:
             self.log_paths = config.log_paths
         else:
             self.log_paths = config.get("log_paths", [])
+
+        self.runtime_context = getattr(config, 'runtime_context', {}) if hasattr(config, 'runtime_context') else config.get("runtime_context", {}) if hasattr(config, 'get') else {}
         
         # Get provider and set environment variables
         if hasattr(config, 'llm'):
@@ -72,6 +76,8 @@ class DebuggerCrew:
         self.log_tools = self._create_log_tools()
         self.code_tools = self._create_code_tools()
         self.flowchart_tools = self._create_flowchart_tools()
+        self.github_config = getattr(config, 'github', {}).model_dump() if hasattr(config, 'github') else {}
+        self.github_tools = create_github_tools(self.github_config)
         self.obs_config = getattr(config, 'observability', {}).model_dump() if hasattr(config, 'observability') else {}
         self.prometheus_tools = create_prometheus_tools(self.obs_config)
         self.kubernetes_tools = create_kubernetes_tools(self.obs_config)
@@ -102,7 +108,7 @@ class DebuggerCrew:
             self.log_agent_agent = self.log_agent.create_agent(
                 tools=self.log_tools + self.flowchart_tools + self.unified_log_tools + self.custom_api_tools
             )
-            self.code_agent_agent = self.code_agent.create_agent(tools=self.code_tools + self.flowchart_tools)
+            self.code_agent_agent = self.code_agent.create_agent(tools=self.code_tools + self.flowchart_tools + self.github_tools)
             self.root_cause_agent_agent = self.root_cause_agent.create_agent(tools=self.flowchart_tools)
             self.planner_agent = self.planner_agent_factory.create_agent()
             
@@ -172,6 +178,26 @@ class DebuggerCrew:
             create_error_pattern_analyzer_tool(""),  # Will be set dynamically based on log extraction
         ]
     
+    def _format_runtime_context(self) -> str:
+        """Serialize per-alert runtime evidence for task context."""
+        if not self.runtime_context:
+            return "No external provider context supplied."
+        try:
+            return json.dumps(self.runtime_context, indent=2, default=str)
+        except TypeError:
+            return str(self.runtime_context)
+
+    def _has_external_evidence(self) -> bool:
+        """Return whether alert-driven provider evidence is available for this run."""
+        external_evidence = (self.runtime_context or {}).get("external_evidence", {}) or {}
+        for value in external_evidence.values():
+            if not isinstance(value, dict):
+                continue
+            if value.get("records") or value.get("content"):
+                return True
+        selected_provider = (self.runtime_context or {}).get("selected_provider")
+        return bool(selected_provider and selected_provider != "local")
+
     def _create_crew(self) -> Crew:
         """Create and return a CrewAI crew.
         
@@ -278,9 +304,12 @@ class DebuggerCrew:
         """Validate that required paths exist and are accessible."""
         issues = []
         
+        has_external_evidence = self._has_external_evidence()
+
         # Check log paths
         if not self.log_paths:
-            issues.append("❌ No log paths configured")
+            if not has_external_evidence:
+                issues.append("❌ No log paths configured and no external provider evidence is available")
         else:
             valid_log_paths = []
             for log_path in self.log_paths:
@@ -289,13 +318,13 @@ class DebuggerCrew:
                 else:
                     issues.append(f"❌ Log path does not exist: {log_path}")
             
-            if not valid_log_paths:
-                issues.append("❌ No valid log files found - cannot perform log analysis")
-            else:
+            if not valid_log_paths and not has_external_evidence:
+                issues.append("❌ No valid log files found and no external provider evidence is available")
+            elif valid_log_paths and not has_external_evidence:
                 # CRITICAL: Check if any log files actually contain errors
                 has_errors = self._check_logs_for_errors(valid_log_paths)
                 if not has_errors:
-                    issues.append("❌ No errors found in log files - nothing to analyze")
+                    issues.append("❌ No errors found in local log files and no external evidence was provided")
         
         # Check code_path if configured
         code_path = getattr(self.config, 'code_path', None)
@@ -376,6 +405,7 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
             List of tasks for the crew
         """
         from crewai import Task
+        runtime_context_text = self._format_runtime_context()
         
         # Task 1: Question Analysis
         question_task = Task(
@@ -383,6 +413,9 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
             SYSTEM INSTRUCTION: You are a multi-agent system designed to debug application issues.
             TASK: Break the user's question into clear tasks for investigation.
             USER QUESTION: '{question}'
+
+            EXTERNAL RUNTIME CONTEXT (provider evidence and alert metadata):
+            {runtime_context_text}
             """,
             agent=self.question_analyzer_agent,
             expected_output="Structured JSON with error classification and initial analysis tasks"
@@ -401,9 +434,12 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
 
         # Task 3: Metrics Analysis (Conditional)
         metrics_task = Task(
-            description="""
-            If the planning task identifies resource or performance issues, query Prometheus for relevant metrics.
-            Analyze CPU, Memory, and Error Rate trends.
+            description=f"""
+            If the planning task identifies resource or performance issues, use provider-backed metrics first and then query Prometheus/New Relic/Datadog/CloudWatch as needed.
+            Analyze CPU, Memory, latency, and Error Rate trends.
+
+            RUNTIME CONTEXT:
+            {runtime_context_text}
             """,
             agent=self.metrics_agent,
             expected_output="Metrics evidence summary from Prometheus",
@@ -423,9 +459,12 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
 
         # Task 5: Trace Analysis (Conditional)
         trace_task = Task(
-            description="""
-            If the planning task identifies latency or cross-service errors, query Jaeger for traces.
+            description=f"""
+            If the planning task identifies latency or cross-service errors, use provider-backed trace evidence first and then query Jaeger/OpenTelemetry as needed.
             Identify slow spans or services returning errors.
+
+            RUNTIME CONTEXT:
+            {runtime_context_text}
             """,
             agent=self.trace_agent,
             expected_output="Distributed trace evidence summary from Jaeger",
@@ -436,7 +475,11 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         log_task = Task(
             description=f"""
             Analyze logs to extract code paths, line numbers, and function names.
+            Use provider-backed log evidence when present, and fall back to the existing local log analysis workflow when it is not.
             Focus on search terms identified by previous tasks.
+
+            RUNTIME CONTEXT:
+            {runtime_context_text}
             """,
             agent=self.log_agent_agent,
             expected_output="Structured JSON with log analysis and code analysis decision",
@@ -445,8 +488,12 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         
         # Task 7: Code Analysis
         code_task = Task(
-            description="""
+            description=f"""
             Analyze specific files and line numbers extracted from logs to identify the root cause in source code.
+            Use GitHub-backed file content when repo/file metadata is present, otherwise continue with the configured local code path.
+
+            RUNTIME CONTEXT:
+            {runtime_context_text}
             """,
             agent=self.code_agent_agent,
             expected_output="Structured JSON with targeted code analysis",
@@ -455,9 +502,13 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         
         # Task 8: Root Cause Analysis (Final Synthesis)
         root_cause_task = Task(
-            description="""
+            description=f"""
             Synthesize findings from Logs, Metrics, Kubernetes, Traces, and Code analysis.
             Determine the definitive root cause and provide actionable solutions.
+            Weigh real-time provider evidence and GitHub code context alongside the existing local RCA flow.
+
+            RUNTIME CONTEXT:
+            {runtime_context_text}
             """,
             agent=self.root_cause_agent_agent,
             expected_output="Structured JSON with root cause analysis, solutions, and flowcharts",

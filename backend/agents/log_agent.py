@@ -12,6 +12,7 @@ from typing import Dict, Any, List, Optional
 
 from utils import get_verbose_flag, create_crewai_llm, get_agent_llm_config
 from tools.log_tools import LogAnalyzer, AnalysisMode
+from providers.local_provider import DefaultLocalProvider
 
 # Add this helper function to filter out log files
 SOURCE_CODE_EXTENSIONS = [
@@ -37,6 +38,7 @@ class LogAgent:
             config: Configuration dictionary with model settings
         """
         self.config = config
+        self.runtime_context = getattr(config, 'runtime_context', {}) if hasattr(config, 'runtime_context') else config.get("runtime_context", {}) if hasattr(config, 'get') else {}
         
         # Handle both dict and DebuggerConfig objects
         if hasattr(config, 'llm'):
@@ -79,6 +81,25 @@ class LogAgent:
                 self.analysis_mode = AnalysisMode(config['analysis_mode'])
             except ValueError:
                 pass  # Use default
+
+    def fetch_logs_with_fallback(self, provider=None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Try live provider logs first, then preserve the existing local log fallback path."""
+        merged_context = dict(self.runtime_context or {})
+        if context:
+            merged_context.update(context)
+
+        if provider is not None:
+            try:
+                provider_logs = provider.fetch_logs(merged_context) or {}
+                if provider_logs.get("records"):
+                    provider_logs.setdefault("fallback_used", False)
+                    return provider_logs
+            except Exception as exc:
+                merged_context["provider_error"] = str(exc)
+
+        fallback_logs = DefaultLocalProvider(self.config).fetch_logs(merged_context)
+        fallback_logs["fallback_used"] = True
+        return fallback_logs
         
     def create_agent(self, tools: List = None) -> Agent:
         """Create and return the CrewAI agent.
@@ -115,6 +136,9 @@ class LogAgent:
                 3. Error pattern analysis and timeline
                 4. Decision on whether code analysis is needed
                 
+                Prefer real provider-backed log evidence when it is present in the runtime context.
+                If provider fetching is unavailable or empty, continue using the existing local log analysis tools.
+
                 OUTPUT FORMAT (JSON):
                 {{
                   "log_analysis": {{
