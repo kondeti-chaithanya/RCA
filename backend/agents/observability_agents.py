@@ -116,8 +116,8 @@ class KubernetesAgent:
             """
         )
 
-class TraceAgent(ProviderFallbackMixin):
-    """Agent that analyzes distributed traces from Jaeger/OpenTelemetry."""
+class TraceAgent:
+    """Agent that analyzes distributed traces from OpenTelemetry."""
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config
@@ -145,10 +145,9 @@ class TraceAgent(ProviderFallbackMixin):
             max_iter=3,
             memory=False,
             instructions="""
-            Prefer provider-backed traces in the runtime alert context when they are available.
-            Otherwise use the existing Jaeger/OpenTelemetry tools.
-            Identify slow spans and services returning 5xx within a trace.
-            Provide a summary of the trace evidence.
+            Use your tools to query distributed traces from the available monitoring provider.
+            Identify slow spans, services returning errors (5xx), and cross-service latency bottlenecks.
+            Provide a structured summary of the trace evidence.
             """
 
 

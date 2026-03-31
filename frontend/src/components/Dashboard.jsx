@@ -51,9 +51,9 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
         try {
             setLoading(true);
             const [statsRes, incidentsRes, healthRes] = await Promise.all([
-                fetch(`${BACKEND_URL}/stats?filter=${timeFilter}&_cb=${Date.now()}`),
-                fetch(`${BACKEND_URL}/incidents?time=${timeFilter}&_cb=${Date.now()}`),
-                fetch(`${BACKEND_URL}/health/services?_cb=${Date.now()}`)
+                fetch(`${BACKEND_URL}/stats?filter=${timeFilter}&email=${user.email}&_cb=${Date.now()}`),
+                fetch(`${BACKEND_URL}/incidents?time=${timeFilter}&email=${user.email}&_cb=${Date.now()}`),
+                fetch(`${BACKEND_URL}/health/services?email=${user.email}&_cb=${Date.now()}`)
             ]);
 
             const statsData = await statsRes.json();
@@ -75,7 +75,11 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
             const res = await fetch(`${BACKEND_URL}/incidents/${id}/status`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: 'closed', user: `${user.firstName} ${user.lastName}` })
+                body: JSON.stringify({
+                    status: 'closed',
+                    user: `${user.firstName} ${user.lastName}`,
+                    email: user.email
+                })
             });
             if (res.ok) {
                 // Optimistic UI: Hide from stream immediately
@@ -95,7 +99,10 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
             const res = await fetch(`${BACKEND_URL}/incidents/resolve-all`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user: `${user.firstName} ${user.lastName}` })
+                body: JSON.stringify({
+                    user: `${user.firstName} ${user.lastName}`,
+                    email: user.email
+                })
             });
             const data = await res.json();
             if (res.ok) {
@@ -485,7 +492,7 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                                         </div>
                                         <div className="insight-card">
                                             <div className="insight-icon"><AlertCircle size={20} /></div>
-                                            <p>AI suggests checking <strong>{incidents[0]?.service}</strong> for memory leaks.</p>
+                                            <p>AI suggests checking <strong>{incidents[0]?.service || 'system logs'}</strong> for any anomalies.</p>
                                         </div>
                                     </div>
                                 )}

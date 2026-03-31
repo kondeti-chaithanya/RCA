@@ -164,9 +164,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setIsSecurityLoading(true);
         try {
             const [keysRes, settingsRes, logsRes] = await Promise.all([
-                fetch(`${BACKEND_URL}/security/keys`),
-                fetch(`${BACKEND_URL}/security/settings`),
-                fetch(`${BACKEND_URL}/security/audit-logs`)
+                fetch(`${BACKEND_URL}/security/keys?email=${user.email}`),
+                fetch(`${BACKEND_URL}/security/settings?email=${user.email}`),
+                fetch(`${BACKEND_URL}/security/logs?email=${user.email}`)
             ]);
 
             if (keysRes.ok) setApiKeys(await keysRes.json());
@@ -189,7 +189,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const fetchNotificationChannels = async () => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/notifications`);
+            const response = await fetch(`${BACKEND_URL}/notifications/channels?email=${user.email}`);
             const data = await response.json();
             setNotificationChannels(data);
         } catch (error) {
@@ -200,13 +200,14 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleSaveChannel = async (e) => {
         e.preventDefault();
         try {
-            const response = await fetch(`${BACKEND_URL}/security/notifications`, {
+            const response = await fetch(`${BACKEND_URL}/notifications/channels/save`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     ...editingChannel,
                     type: showChannelForm,
-                    config: formData
+                    config: formData,
+                    email: user.email
                 })
             });
             if (response.ok) {
@@ -222,8 +223,10 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleDeleteChannel = async (id) => {
         try {
-            const response = await fetch(`http://localhost:8000/security/notifications/${id}`, {
-                method: 'DELETE'
+            const response = await fetch(`${BACKEND_URL}/security/notifications/${id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: user.email })
             });
             if (response.ok) {
                 fetchNotificationChannels();
@@ -233,12 +236,31 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         }
     };
 
+    const handleUpdateSettings = async (updates) => {
+        try {
+            const response = await fetch(`${BACKEND_URL}/security/settings/update`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ...updates,
+                    email: user.email
+                })
+            });
+            if (response.ok) {
+                const updated = await response.json();
+                setSecuritySettings(updated);
+            }
+        } catch (error) {
+            console.error("Failed to update security settings", error);
+        }
+    };
+
     const handleToggleChannel = async (id, active) => {
         try {
-            const response = await fetch(`http://localhost:8000/security/notifications/${id}/toggle`, {
+            const response = await fetch(`${BACKEND_URL}/security/notifications/${id}/toggle`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ active })
+                body: JSON.stringify({ active, email: user.email })
             });
             if (response.ok) {
                 fetchNotificationChannels();
@@ -250,16 +272,17 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleTestChannel = async () => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/notifications/test`, {
+            const res = await fetch(`${BACKEND_URL}/integrations/connect`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    type: showChannelForm,
-                    config: formData
+                    tool_id: selectedTool.id,
+                    config: configData,
+                    email: user.email
                 })
             });
-            const result = await response.json();
-            if (response.ok) {
+            const result = await res.json();
+            if (res.ok) {
                 alert("Test notification sent successfully! Please check your " + showChannelForm + ".");
             } else {
                 alert("Error: " + (result.error || "Failed to send test notification."));
@@ -296,18 +319,20 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     };
 
     const submitGenerateKey = async () => {
-        if (!newKeyName.trim()) return;
-
         try {
-            const response = await fetch(`${BACKEND_URL}/security/keys`, {
+            const res = await fetch(`${BACKEND_URL}/security/keys/generate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: newKeyName, user: `${user?.firstName} ${user?.lastName}` })
+                body: JSON.stringify({
+                    name: newKeyName,
+                    email: user.email,
+                    user: `${user.firstName} ${user.lastName}`
+                })
             });
-            if (response.ok) {
-                setShowKeyGenForm(false);
-                setNewKeyName('');
+            if (res.ok) {
                 fetchSecurityData();
+                setShowKeyGenForm(false);
+                setNewKeyName('New API Key');
             } else {
                 alert("Failed to generate API key. Please check your backend connection.");
             }
@@ -324,7 +349,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const confirmRevokeKey = async (keyId) => {
         try {
             const response = await fetch(`${BACKEND_URL}/security/keys/${keyId}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: user.email })
             });
             if (response.ok) {
                 setRevokingKeyId(null);
@@ -338,34 +365,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         }
     };
 
-    const handleUpdateSettings = async (updates, forceUpdate = false) => {
-        // If enabling MFA and it's not already enabled in the user profile, show setup
-        if (updates.mfa_enabled && !securitySettings.mfa_enabled && !forceUpdate) {
-            handleStartMfaSetup();
-            return;
-        }
-
-        const newSettings = { ...securitySettings, ...updates };
-        setSecuritySettings(newSettings); // Optimistic update
-
-        try {
-            await fetch(`${BACKEND_URL}/security/settings`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(newSettings)
-            });
-            fetchSecurityData(); // Refresh logs
-        } catch (error) {
-            console.error("Failed to update settings", error);
-        }
-    };
-
     const handleStartMfaSetup = async () => {
         try {
             const response = await fetch(`${BACKEND_URL}/security/mfa/setup`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: user?.email })
+                body: JSON.stringify({ email: user.email })
             });
             const data = await response.json();
             if (data.status === 'success') {
@@ -384,8 +389,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    email: user?.email,
-                    secret: mfaSetupData.secret,
+                    email: user.email,
                     code: mfaVerifyCode
                 })
             });
@@ -528,7 +532,8 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             tool_id: selectedTool.id,
-                            config: mappedConfig
+                            config: mappedConfig,
+                            email: user.email
                         })
                     });
 
@@ -554,12 +559,15 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setTestStatus('loading');
         setStep('testing');
         try {
-            const response = await fetch(`${BACKEND_URL}/integrations/webhook/generate`, {
+            const res = await fetch(`${BACKEND_URL}/integrations/webhook/generate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: configData['Webhook Name'] || 'Generic Webhook' })
+                body: JSON.stringify({
+                    name: configData['Webhook Name'] || 'Inbound Webhook',
+                    email: user.email
+                })
             });
-            const data = await response.json();
+            const data = await res.json();
             if (data.error) throw new Error(data.error);
             setGeneratedWebhook(data);
             setTestStatus('success');

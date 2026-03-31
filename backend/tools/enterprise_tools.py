@@ -342,3 +342,73 @@ def create_unified_log_tool(config: Dict[str, Any]):
         return "No external monitoring provider (AWS, NR, DD) is fully configured for log fetching."
 
     return [fetch_logs]
+
+def create_unified_trace_tool(config: Dict[str, Any]):
+    """
+    Creates a single, dynamic tool that fetches traces from whichever provider is configured.
+    Truly dynamic: only uses providers that have active configuration.
+    """
+    nr_config = config.get('newrelic', {})
+    dd_config = config.get('datadog', {})
+    obs_config = config.get('observability', {})
+    custom_api = config.get('custom_api', {})
+    
+    # Identify active providers
+    has_nr = bool(nr_config.get('api_key') and nr_config.get('account_id'))
+    has_dd = bool(dd_config.get('api_key'))
+    jaeger_url = obs_config.get('jaeger_url') # Only use if explicitly provided
+    has_custom = bool(custom_api.get('base_url') and "trace" in custom_api.get('tool_name', '').lower())
+
+    @tool("fetch_trace_details")
+    def fetch_trace_details(service_name: str, operation: str = "", limit: int = 5) -> str:
+        """
+        Dynamically fetch distributed traces for a service from the active provider.
+        The system will automatically detect and query the configured backend (New Relic, Datadog, Jaeger, etc.)
+        """
+        # 1. Try New Relic (Priority 1)
+        if has_nr:
+            try:
+                from .enterprise_tools import create_newrelic_tools
+                nr_tools = create_newrelic_tools(nr_config)
+                query = f"SELECT * FROM Span WHERE (service.name = '{service_name}' OR entity.name = '{service_name}')"
+                if operation: query += f" AND name = '{operation}'"
+                query += f" SINCE 1 hour ago LIMIT {limit}"
+                return nr_tools[0]._run(query=query)
+            except Exception as e:
+                logger.warning(f"New Relic trace fetch failed: {e}")
+
+        # 2. Try Datadog (Priority 2)
+        if has_dd:
+            try:
+                from .enterprise_tools import create_datadog_tools
+                dd_tools = create_datadog_tools(dd_config)
+                # Querying logs with trace context as a proxy for raw span fetch in V2 API
+                return dd_tools[1]._run(query=f"service:{service_name} status:error", limit=limit)
+            except Exception as e:
+                logger.warning(f"Datadog trace fetch failed: {e}")
+
+        # 3. Try Custom Tracing API (Priority 3)
+        if has_custom:
+            try:
+                from .enterprise_tools import create_custom_api_tools
+                custom_tools = create_custom_api_tools(custom_api)
+                return custom_tools[0]._run(endpoint=f"/traces?service={service_name}", method="GET")
+            except Exception as e:
+                logger.warning(f"Custom tracing API fetch failed: {e}")
+
+        # 4. Fallback to Jaeger (Only if explicitly configured)
+        if jaeger_url:
+            try:
+                import requests
+                api_url = f"{jaeger_url.rstrip('/')}/api/traces"
+                params = {"service": service_name, "limit": limit}
+                if operation: params["operation"] = operation
+                response = requests.get(api_url, params=params, timeout=5)
+                response.raise_for_status()
+                return str(response.json())
+            except Exception as e:
+                return f"Jaeger fetch failed: {e}. No other trace providers are configured."
+
+        return "No distributed tracing provider (New Relic, Datadog, Jaeger, or Custom Tracing API) is configured."
+
+    return [fetch_trace_details]

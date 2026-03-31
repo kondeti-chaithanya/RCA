@@ -36,7 +36,7 @@ class IncidentStorage:
         db = self._client.get_database(self.db_name)
         return db.get_collection(collection_name)
         
-    def save_incident(self, alert_name: str, service: str, payload: Dict[str, Any], result: str, confidence_score: Optional[float] = None) -> str:
+    def save_incident(self, alert_name: str, service: str, payload: Dict[str, Any], result: str, owner_email: str = "system", confidence_score: Optional[float] = None) -> str:
         """
         Saves incident details and returns a unique ID.
         """
@@ -57,6 +57,7 @@ class IncidentStorage:
 
         incident_data = {
             "id": incident_id,
+            "owner_email": owner_email,
             "timestamp": timestamp,
             "alert_name": alert_name,
             "service": service,
@@ -68,17 +69,23 @@ class IncidentStorage:
             "rca_result": result
         }
         
-        # MongoDB sync
+        # MongoDB Primary Persistence
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
                 collection.insert_one(incident_data)
-                # logger.info("Incident saved to MongoDB")
-            except Exception as e:
-                logger.error(f"Failed to save to MongoDB: {str(e)}")
+                # Success in DB, also mirror to local for redundancy if desired
                 self._save_to_file(incident_data)
+                return incident_id
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save to MongoDB: {str(e)}")
+                # Even if DB fails, we have the local backup, but we must notify
+                self._save_to_file(incident_data)
+                return incident_id
         else:
+            # Fallback for local-only dev mode
             self._save_to_file(incident_data)
+            return incident_id
             
     def _get_severity_from_priority(self, priority: str) -> str:
         mapping = {
@@ -89,9 +96,9 @@ class IncidentStorage:
         }
         return mapping.get(priority, "Moderate")
 
-    def update_incident_status(self, incident_id: str, status: str) -> bool:
-        """Updates the status of an existing incident."""
-        incidents = self.get_incidents()
+    def update_incident_status(self, incident_id: str, status: str, owner_email: str) -> bool:
+        """Updates the status of an existing incident, scoped to an owner."""
+        incidents = self.get_incidents(owner_email)
         found = False
         updated_inc = None
         for inc in incidents:
@@ -104,29 +111,38 @@ class IncidentStorage:
                 break
         
         if found:
-            # Only sync to local file if MongoDB is NOT configured
-            if not self.db_url or not self.db_url.startswith("mongodb"):
-                with open(self.local_storage, 'w') as f:
-                    json.dump(incidents, f, indent=2)
-            
             # MongoDB sync if applicable
-            if self.db_url and self.db_url.startswith("mongodb") and updated_inc:
+            collection = self._get_collection("incidents")
+            if collection is not None:
                 try:
-                    client = pymongo.MongoClient(self.db_url)
-                    db = client.get_database("rca_ai")
-                    collection = db.get_collection("incidents")
-                    collection.update_one({'id': incident_id}, {'$set': {
+                    collection.update_one({'id': incident_id, 'owner_email': owner_email}, {'$set': {
                         'status': status,
                         'closed_at': updated_inc.get('closed_at')
                     }})
                 except Exception as e:
                     logger.error(f"Failed to sync status update to MongoDB: {str(e)}")
+            
+            # Local file sync fallback (if MongoDB not active - needs to update the whole file)
+            else:
+                try:
+                    if os.path.exists(self.local_storage):
+                        with open(self.local_storage, 'r') as f:
+                            all_inc = json.load(f)
+                            for i, inc in enumerate(all_inc):
+                                if inc['id'] == incident_id and inc.get('owner_email') == owner_email:
+                                    all_inc[i]['status'] = status
+                                    if status == 'closed':
+                                        all_inc[i]['closed_at'] = updated_inc.get('closed_at')
+                                    break
+                            with open(self.local_storage, 'w') as f:
+                                json.dump(all_inc, f, indent=2)
+                except Exception: pass
             return True
         return False
 
-    def resolve_all_incidents(self) -> int:
-        """Closes all currently open incidents and returns the count of resolved items."""
-        incidents = self.get_incidents()
+    def resolve_all_incidents(self, owner_email: str) -> int:
+        """Closes all currently open incidents for the owner and returns the count of resolved items."""
+        incidents = self.get_incidents(owner_email)
         count = 0
         now = datetime.utcnow().isoformat()
         
@@ -141,7 +157,7 @@ class IncidentStorage:
             collection = self._get_collection("incidents")
             if collection is not None:
                 try:
-                    collection.update_many({'status': 'open'}, {'$set': {
+                    collection.update_many({'status': 'open', 'owner_email': owner_email}, {'$set': {
                         'status': 'closed',
                         'closed_at': now
                     }})
@@ -192,14 +208,14 @@ class IncidentStorage:
             # Fallback to local file if MongoDB fails
             self._save_to_file(data)
 
-    def get_last_rca_by_name(self, alert_name: str) -> Optional[str]:
-        """Retrieves the most recent RCA result for a specific alert name."""
+    def get_last_rca_by_name(self, alert_name: str, owner_email: str) -> Optional[str]:
+        """Retrieves the most recent RCA result for a given alert name, scoped to an owner."""
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
-                # Find the last resolved incident with this alert name
+                # Find the last resolved incident with this alert name for THIS owner
                 last = collection.find_one(
-                    {"alert_name": alert_name, "status": "closed"},
+                    {"alert_name": alert_name, "status": "closed", "owner_email": owner_email},
                     sort=[("timestamp", -1)]
                 )
                 if last:
@@ -213,7 +229,7 @@ class IncidentStorage:
                 if os.path.exists(self.local_storage):
                     with open(self.local_storage, 'r') as f:
                         incidents = json.load(f)
-                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed']
+                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed' and i.get('owner_email') == owner_email]
                         if relevant:
                             relevant.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
                             return relevant[0].get('rca_result')
@@ -221,28 +237,28 @@ class IncidentStorage:
                 pass
         return None
 
-    def get_incidents(self) -> List[Dict[str, Any]]:
-        """Retrieves all incidents from storage."""
+    def get_incidents(self, owner_email: str) -> List[Dict[str, Any]]:
+        """Retrieves all incidents for a specific owner from storage."""
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
-                return list(collection.find({}, {'_id': 0}).sort("timestamp", -1))
+                return list(collection.find({'owner_email': owner_email}, {'_id': 0}).sort("timestamp", -1))
             except Exception as e:
                 logger.error(f"Failed to fetch from MongoDB: {str(e)}")
         
-        # Fallback to local file
-        if collection is None:
-            try:
-                if os.path.exists(self.local_storage):
-                    with open(self.local_storage, 'r') as f:
-                        return json.load(f)
-            except Exception:
-                pass
+        # Fallback to local file filtering
+        try:
+            if os.path.exists(self.local_storage):
+                with open(self.local_storage, 'r') as f:
+                    all_inc = json.load(f)
+                    return [i for i in all_inc if i.get('owner_email') == owner_email]
+        except Exception:
+            pass
         return []
 
-    def get_stats(self, time_filter: str = "month") -> Dict[str, Any]:
-        """Calculates incident statistics based on time filter."""
-        incidents = self.get_incidents()
+    def get_stats(self, owner_email: str, time_filter: str = "month") -> Dict[str, Any]:
+        """Calculates incident statistics for a specific owner based on time filter."""
+        incidents = self.get_incidents(owner_email)
         now = datetime.utcnow()
         
         filtered = []
@@ -283,12 +299,18 @@ class IncidentStorage:
         scores = [i.get('confidence_score', 0) for i in filtered if i.get('confidence_score') is not None]
         avg_confidence = round(sum(scores) / len(scores), 2) if scores else 0.0
         
-        # Simulated trend/accuracy/uptime for now
-        trend = 12 if total > 5 else 0
-        accuracy = 94
-        uptime = 99.9
+        # Dynamic Stats calculation
+        # Accuracy: Average of all non-zero confidence scores (treat 0 as a failure/bad signal)
+        non_zero_scores = [s for s in scores if s > 0]
+        accuracy = round((sum(non_zero_scores) / len(non_zero_scores)) * 100, 1) if non_zero_scores else 0.0
         
-        # Generate sparkline trend data (last 10 buckets)
+        # Uptime simulation: ratio of successful (non-placeholder) incidents to total
+        # If there are no incidents, we assume 100% baseline uptime
+        total_attempts = len(incidents)
+        failures = len([i for i in incidents if "failed" in i.get('rca_result', '').lower()])
+        uptime = round(((total_attempts - failures) / total_attempts) * 100, 1) if total_attempts > 0 else 99.9
+        
+        # Simulated trend for sparklines remains randomized for visual variety
         import random
         def gen_points(count):
             if count == 0: return [random.randint(0, 2) for _ in range(10)]
@@ -308,17 +330,17 @@ class IncidentStorage:
             "closed": closed_count,
             "critical": critical_count,
             "avg_confidence": avg_confidence,
-            "trend": trend,
+            "trend": 12 if accuracy > 85 else 0,
             "accuracy": accuracy,
-            "uptime": uptime,
+            "uptime": min(uptime, 99.9), # Cap at 99.9 for typical 'production' feel
             "time_filter": time_filter,
-            "status": "healthy",
+            "status": "healthy" if uptime > 95 else "degraded",
             "severity_trends": trends
         }
 
-    def get_service_health(self) -> List[Dict[str, Any]]:
+    def get_service_health(self, owner_email: str) -> List[Dict[str, Any]]:
         """Aggregates health status by service."""
-        incidents = self.get_incidents()
+        incidents = self.get_incidents(owner_email)
         services = {}
         
         for inc in incidents:
@@ -371,15 +393,16 @@ class UserStorage:
             json.dump(users, f, indent=2)
 
     def create_user(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Registers a new user."""
+        """Registers a new user, normalizing the email."""
+        email = user_data['email'].strip().lower()
         users = self._get_all_users()
         # Check if email exists
-        if any(u['email'] == user_data['email'] for u in users):
+        if any(u['email'].strip().lower() == email for u in users):
             raise ValueError("User already exists")
             
         new_user = {
             "id": str(uuid.uuid4()),
-            "email": user_data['email'],
+            "email": email,
             "password": user_data['password'], # In production, hash this!
             "firstName": user_data.get('firstName', ''),
             "lastName": user_data.get('lastName', ''),
@@ -390,23 +413,32 @@ class UserStorage:
         }
         users.append(new_user)
         
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("users")
         if collection is not None:
             try:
                 collection.insert_one(new_user.copy())
-            except Exception: pass
+                # Parallel backup to local
+                self._save_users(users)
+                return new_user
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to sync user {email} to MongoDB: {e}")
+                # Baseline backup if DB fails
+                self._save_users(users)
+                return new_user
         else:
-            # Only save locally if Mongo is NOT configured
+            # Fallback for local-only dev mode
             self._save_users(users)
+            return new_user
 
         return new_user
 
     def verify_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
-        """Verifies credentials and returns user profile."""
+        """Verifies credentials with email normalization."""
+        norm_email = email.strip().lower()
         users = self._get_all_users()
         for user in users:
-            if user['email'] == email and user['password'] == password:
+            if user['email'].strip().lower() == norm_email and user['password'] == password:
                 # Return profile without password
                 profile = user.copy()
                 del profile['password']
@@ -414,10 +446,11 @@ class UserStorage:
         return None
 
     def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
-        """Retrieves a user by email, including private fields for internal use."""
+        """Retrieves a user by email with normalization."""
+        norm_email = email.strip().lower()
         users = self._get_all_users()
         for user in users:
-            if user['email'] == email:
+            if user['email'].strip().lower() == norm_email:
                 return user
         return None
 
@@ -447,18 +480,19 @@ class IntegrationStorage:
         if not self._client: self._client = pymongo.MongoClient(self.db_url)
         return self._client.get_database(self.db_name).get_collection(collection_name)
 
-    def _get_all_integrations(self) -> Dict[str, Any]:
+    def _get_all_integrations(self, owner_email: str) -> Dict[str, Any]:
         collection = self._get_collection("integrations")
         if collection is not None:
             try:
-                items = list(collection.find({}, {'_id': 0}))
+                items = list(collection.find({'owner_email': owner_email}, {'_id': 0}))
                 return {item['tool_id'].lower(): item for item in items}
             except Exception: pass
 
         if os.path.exists(self.local_storage):
             try:
                 with open(self.local_storage, 'r') as f:
-                    return json.load(f)
+                    all_integ = json.load(f)
+                    return {k.lower(): v for k, v in all_integ.items() if v.get('owner_email') == owner_email}
             except Exception:
                 return {}
         return {}
@@ -467,12 +501,13 @@ class IntegrationStorage:
         with open(self.local_storage, 'w') as f:
             json.dump(integrations, f, indent=2)
 
-    def save_integration(self, tool_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
-        """Saves or updates a tool integration."""
-        integrations = self._get_all_integrations()
+    def save_integration(self, tool_id: str, config: Dict[str, Any], owner_email: str) -> Dict[str, Any]:
+        """Saves or updates a tool integration for an owner."""
+        integrations = self._get_all_integrations(owner_email)
         
         integration_data = {
             "tool_id": tool_id,
+            "owner_email": owner_email,
             "config": config,
             "updated_at": datetime.utcnow().isoformat(),
             "status": "connected"
@@ -480,21 +515,25 @@ class IntegrationStorage:
         
         integrations[tool_id.lower()] = integration_data
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("integrations")
         if collection is not None:
             try:
-                collection.update_one({'tool_id': tool_id}, {'$set': integration_data}, upsert=True)
-            except Exception: pass
+                collection.update_one({'tool_id': tool_id, 'owner_email': owner_email}, {'$set': integration_data}, upsert=True)
+                # Parallel backup
+                self._save_integrations(integrations)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save integration to MongoDB: {e}")
+                self._save_integrations(integrations)
         else:
             # Only save locally if Mongo is NOT configured
             self._save_integrations(integrations)
             
         return integration_data
 
-    def get_integrations(self) -> Dict[str, Any]:
-        """Returns all connected integrations."""
-        return self._get_all_integrations()
+    def get_integrations(self, owner_email: str) -> Dict[str, Any]:
+        """Returns all connected integrations for an owner."""
+        return self._get_all_integrations(owner_email)
 
 class WebhookStorage:
     """
@@ -540,35 +579,54 @@ class WebhookStorage:
         if not self._client: self._client = pymongo.MongoClient(self.db_url)
         return self._client.get_database(self.db_name).get_collection(collection_name)
 
-    def _get_all_webhooks(self) -> Dict[str, Any]:
+    def _get_all_webhooks(self, owner_email: str) -> Dict[str, Any]:
         collection = self._get_collection("webhooks")
         if collection is not None:
             try:
-                items = list(collection.find({}, {'_id': 0}))
+                items = list(collection.find({'owner_email': owner_email}, {'_id': 0}))
                 return {item['id']: item for item in items}
             except Exception: pass
             
         if os.path.exists(self.local_storage):
             try:
                 with open(self.local_storage, 'r') as f:
-                    return json.load(f)
+                    all_web = json.load(f)
+                    return {k: v for k, v in all_web.items() if v.get('owner_email') == owner_email}
             except Exception:
                 return {}
         return {}
+
+    def _get_webhook_by_token(self, token: str) -> Optional[Dict[str, Any]]:
+        """Internal helper to find a webhook by its unique token across all owners."""
+        collection = self._get_collection("webhooks")
+        if collection is not None:
+            try:
+                return collection.find_one({'token': token}, {'_id': 0})
+            except Exception: pass
+            
+        if os.path.exists(self.local_storage):
+            try:
+                with open(self.local_storage, 'r') as f:
+                    all_web = json.load(f)
+                    for w in all_web.values():
+                        if w.get('token') == token:
+                            return w
+            except Exception: pass
+        return None
 
     def _save_webhooks(self, webhooks: Dict[str, Any]):
         with open(self.local_storage, 'w') as f:
             json.dump(webhooks, f, indent=2)
 
-    def generate_webhook(self, name: str, base_url: Optional[str] = None) -> Dict[str, Any]:
-        """Generates a new unique webhook token."""
-        resolved_base_url = self.resolve_base_url(base_url=base_url)
-        webhooks = self._get_all_webhooks()
+    def generate_webhook(self, name: str, owner_email: str) -> Dict[str, Any]:
+        """Generates a new unique webhook token for an owner."""
+        webhooks = self._get_all_webhooks(owner_email)
         token = str(uuid.uuid4())
         webhook_id = str(uuid.uuid4())
         
         webhook_data = {
             "id": webhook_id,
+            "owner_email": owner_email,
             "name": name,
             "token": token,
             "url": f"{resolved_base_url}/api/alert/{token}",
@@ -578,27 +636,31 @@ class WebhookStorage:
         
         webhooks[webhook_id] = webhook_data
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("webhooks")
         if collection is not None:
             try:
-                collection.update_one({'id': webhook_id}, {'$set': webhook_data}, upsert=True)
+                collection.update_one({'id': webhook_id, 'owner_email': owner_email}, {'$set': webhook_data}, upsert=True)
+                # Mirror to local for redundancy
+                self._save_webhooks(webhooks)
                 return webhook_data
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save webhook to MongoDB: {e}")
+                self._save_webhooks(webhooks)
+                return webhook_data
+        else:
+            # Only save locally if Mongo is NOT configured
             self._save_webhooks(webhooks)
-        return webhook_data
+            return webhook_data
 
-    def get_webhooks(self) -> List[Dict[str, Any]]:
-        """Returns all generated webhooks."""
-        return list(self._get_all_webhooks().values())
+    def get_webhooks(self, owner_email: str) -> List[Dict[str, Any]]:
+        """Returns all generated webhooks for an owner."""
+        return list(self._get_all_webhooks(owner_email).values())
 
-    def verify_token(self, token: str) -> bool:
-        """Verifies if a webhook token is valid."""
-        webhooks = self._get_all_webhooks()
-        return any(w['token'] == token for w in webhooks.values())
+    def verify_token(self, token: str) -> Optional[str]:
+        """Verifies if a webhook token is valid and returns the owner_email."""
+        webhook = self._get_webhook_by_token(token)
+        return webhook.get('owner_email') if webhook else None
 
 class SecurityStorage:
     """
@@ -611,7 +673,7 @@ class SecurityStorage:
         self.local_settings_storage = "security_settings.json"
         self.local_keys_storage = "api_keys.json"
         self._client = None
-
+    
     def _get_collection(self, collection_name: str):
         if not self.db_url or not self.db_url.startswith("mongodb"): return None
         if not self._client: self._client = pymongo.MongoClient(self.db_url)
@@ -631,18 +693,21 @@ class SecurityStorage:
             json.dump(data, f, indent=2)
 
     # API Key Management
-    def get_api_keys(self) -> List[Dict[str, Any]]:
+    def get_api_keys(self, owner_email: str) -> List[Dict[str, Any]]:
         collection = self._get_collection("api_keys")
         if collection is not None:
             try:
-                return list(collection.find({}, {'_id': 0}))
+                return list(collection.find({'owner_email': owner_email}, {'_id': 0}))
             except Exception: pass
-        return self._get_local_data(self.local_keys_storage, [])
+        
+        all_keys = self._get_local_data(self.local_keys_storage, [])
+        return [k for k in all_keys if k.get('owner_email') == owner_email]
 
-    def save_api_key(self, name: str) -> Dict[str, Any]:
-        keys = self.get_api_keys()
+    def save_api_key(self, name: str, owner_email: str) -> Dict[str, Any]:
+        keys = self.get_api_keys(owner_email)
         new_key = {
             "id": str(uuid.uuid4()),
+            "owner_email": owner_email,
             "name": name,
             "key": f"rca_{uuid.uuid4().hex[:16]}",
             "status": "active",
@@ -650,36 +715,42 @@ class SecurityStorage:
         }
         keys.append(new_key)
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("api_keys")
         if collection is not None:
             try:
                 collection.insert_one(new_key.copy())
+                # Mirror to local
+                self._save_local_data(self.local_keys_storage, keys)
                 return new_key
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save API key to MongoDB: {e}")
+                self._save_local_data(self.local_keys_storage, keys)
+                return new_key
+        else:
+            # Baseline locally
             self._save_local_data(self.local_keys_storage, keys)
-        return new_key
+            return new_key
 
-    def revoke_api_key(self, key_id: str) -> bool:
-        keys = self.get_api_keys()
+    def revoke_api_key(self, key_id: str, owner_email: str) -> bool:
+        keys = self.get_api_keys(owner_email)
         updated_keys = [k for k in keys if k['id'] != key_id]
         if len(updated_keys) < len(keys):
             # MongoDB Sync
             collection = self._get_collection("api_keys")
             if collection is not None:
                 try:
-                    collection.delete_one({'id': key_id})
+                    collection.delete_one({'id': key_id, 'owner_email': owner_email})
                 except Exception: pass
 
-            self._save_local_data(self.local_keys_storage, updated_keys)
+            all_keys = self._get_local_data(self.local_keys_storage, {})
+            all_keys[owner_email] = updated_keys
+            self._save_local_data(self.local_keys_storage, all_keys)
             return True
         return False
 
     # Security Settings
-    def get_settings(self) -> Dict[str, Any]:
+    def get_settings(self, owner_email: str) -> Dict[str, Any]:
         default = {
             "mfa_enabled": False,
             "ip_whitelist_enabled": False,
@@ -689,40 +760,56 @@ class SecurityStorage:
         collection = self._get_collection("security_settings")
         if collection is not None:
             try:
-                settings = collection.find_one({}, {'_id': 0})
+                settings = collection.find_one({'owner_email': owner_email}, {'_id': 0})
                 if settings:
                     return settings
             except Exception: pass
-        return self._get_local_data(self.local_settings_storage, default)
+        
+        all_set = self._get_local_data(self.local_settings_storage, {})
+        return all_set.get(owner_email, default)
 
-    def update_settings(self, new_settings: Dict[str, Any]) -> Dict[str, Any]:
-        current = self.get_settings()
+    def update_settings(self, new_settings: Dict[str, Any], owner_email: str) -> Dict[str, Any]:
+        current = self.get_settings(owner_email)
         current.update(new_settings)
+        current['owner_email'] = owner_email
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("security_settings")
         if collection is not None:
             try:
-                collection.update_one({}, {'$set': current}, upsert=True)
-            except Exception: pass
+                collection.update_one({'owner_email': owner_email}, {'$set': current}, upsert=True)
+                # Mirror to local
+                all_set = self._get_local_data(self.local_settings_storage, {})
+                all_set[owner_email] = current
+                self._save_local_data(self.local_settings_storage, all_set)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save security settings to MongoDB: {e}")
+                all_set = self._get_local_data(self.local_settings_storage, {})
+                all_set[owner_email] = current
+                self._save_local_data(self.local_settings_storage, all_set)
         else:
-            self._save_local_data(self.local_settings_storage, current)
+            all_set = self._get_local_data(self.local_settings_storage, {})
+            all_set[owner_email] = current
+            self._save_local_data(self.local_settings_storage, all_set)
             
         return current
 
     # Audit Logs
-    def get_audit_logs(self) -> List[Dict[str, Any]]:
+    def get_audit_logs(self, owner_email: str) -> List[Dict[str, Any]]:
         collection = self._get_collection("audit_logs")
         if collection is not None:
             try:
-                return list(collection.find({}, {'_id': 0}).sort('timestamp', -1).limit(100))
+                return list(collection.find({'owner_email': owner_email}, {'_id': 0}).sort('timestamp', -1).limit(100))
             except Exception: pass
-        return self._get_local_data(self.local_logs_storage, [])
+            
+        all_logs = self._get_local_data(self.local_logs_storage, [])
+        return [l for l in all_logs if l.get('owner_email') == owner_email]
 
-    def record_audit_log(self, event: str, user: str, ip: str, status: str = "Successful"):
+    def add_audit_log(self, event: str, user: str, ip: str, owner_email: str, status: str = "Successful"):
         # MongoDB Sync
         log_entry = {
             "id": str(uuid.uuid4()),
+            "owner_email": owner_email,
             "event": event,
             "user": user,
             "ip": ip,
@@ -730,19 +817,27 @@ class SecurityStorage:
             "timestamp": datetime.utcnow().isoformat()
         }
         
+        # MongoDB Primary Sync
         collection = self._get_collection("audit_logs")
         if collection is not None:
             try:
                 collection.insert_one(log_entry.copy())
+                # Mirror to local
+                all_logs = self._get_local_data(self.local_logs_storage, [])
+                all_logs.append(log_entry)
+                self._save_local_data(self.local_logs_storage, all_logs)
                 return log_entry
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
-            logs = self.get_audit_logs()
-            logs.append(log_entry)
-            self._save_local_data(self.local_logs_storage, logs)
-        return log_entry
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save audit log to MongoDB: {e}")
+                all_logs = self._get_local_data(self.local_logs_storage, [])
+                all_logs.append(log_entry)
+                self._save_local_data(self.local_logs_storage, all_logs)
+                return log_entry
+        else:
+            all_logs = self._get_local_data(self.local_logs_storage, [])
+            all_logs.append(log_entry)
+            self._save_local_data(self.local_logs_storage, all_logs)
+            return log_entry
 
 class NotificationStorage(SecurityStorage):
     """
@@ -753,22 +848,34 @@ class NotificationStorage(SecurityStorage):
         # Use a consistent storage location
         self.notification_file = "notifications.json"
 
-    def _get_all_channels(self) -> List[Dict[str, Any]]:
+    def _get_all_channels(self, owner_email: str) -> List[Dict[str, Any]]:
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
-                return list(collection.find({}, {'_id': 0}))
+                return list(collection.find({'owner_email': owner_email}, {'_id': 0}))
             except Exception: pass
-        return self._get_local_data(self.notification_file, [])
+        
+        all_chan = self._get_local_data(self.notification_file, [])
+        return [c for c in all_chan if c.get('owner_email') == owner_email]
 
-    def _save_channels(self, channels: List[Dict[str, Any]]):
-        self._save_local_data(self.notification_file, channels)
+    def _save_channels_local(self, channel: Dict[str, Any]):
+        all_chan = self._get_local_data(self.notification_file, [])
+        # Upsert logic for local file
+        found = False
+        for i, c in enumerate(all_chan):
+            if c['id'] == channel['id']:
+                all_chan[i] = channel
+                found = True
+                break
+        if not found:
+            all_chan.append(channel)
+        self._save_local_data(self.notification_file, all_chan)
 
-    def get_channels(self) -> List[Dict[str, Any]]:
-        return self._get_all_channels()
+    def get_channels(self, owner_email: str) -> List[Dict[str, Any]]:
+        return self._get_all_channels(owner_email)
 
-    def save_channel(self, channel_data: Dict[str, Any]) -> Dict[str, Any]:
-        channels = self.get_channels()
+    def save_channel(self, channel_data: Dict[str, Any], owner_email: str) -> Dict[str, Any]:
+        channels = self.get_channels(owner_email)
         
         is_update = False
         if 'id' in channel_data:
@@ -781,46 +888,57 @@ class NotificationStorage(SecurityStorage):
         if not is_update:
             new_channel = {
                 "id": str(uuid.uuid4()),
+                "owner_email": owner_email,
                 "created_at": datetime.utcnow().isoformat() + "Z",
                 "active": True,
                 **channel_data
             }
-            channels.append(new_channel)
-            channel_data = new_channel # Use the newly created channel data for sync
+            channel_data = new_channel
         
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
-                collection.update_one({'id': channel_data['id']}, {'$set': channel_data}, upsert=True)
+                collection.update_one({'id': channel_data['id'], 'owner_email': owner_email}, {'$set': channel_data}, upsert=True)
+                # Mirror to local
+                self._save_channels_local(channel_data)
                 return channel_data
-            except Exception: pass
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save notification channel to MongoDB: {e}")
+                self._save_channels_local(channel_data)
+                return channel_data
+        else:
+            # Fallback local
+            self._save_channels_local(channel_data)
+            return channel_data
 
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
-            self._save_channels(channels)
-        return channel_data
-
-    def delete_channel(self, channel_id: str) -> bool:
-        channels = self.get_channels()
+    def delete_channel(self, channel_id: str, owner_email: str) -> bool:
+        channels = self.get_channels(owner_email)
         updated = [c for c in channels if c['id'] != channel_id]
         if len(updated) < len(channels):
-            # MongoDB Sync
+            # MongoDB Primary Sync
             collection = self._get_collection("notifications")
             if collection is not None:
                 try:
-                    collection.delete_one({'id': channel_id})
+                    collection.delete_one({'id': channel_id, 'owner_email': owner_email})
+                    # Mirror delete to local if it exists
+                    all_chan = self._get_local_data(self.notification_file, [])
+                    updated_local = [c for c in all_chan if c['id'] != channel_id]
+                    self._save_local_data(self.notification_file, updated_local)
                     return True
-                except Exception: pass
-
-            # Only save locally if Mongo is NOT configured
-            if not self.db_url:
-                self._save_channels(updated)
-            return True
+                except Exception as e:
+                    logger.error(f"CRITICAL: Failed to delete channel from MongoDB: {e}")
+                    return True
+            else:
+                # Local only fallback
+                all_chan = self._get_local_data(self.notification_file, [])
+                updated_local = [c for c in all_chan if c['id'] != channel_id]
+                self._save_local_data(self.notification_file, updated_local)
+                return True
         return False
 
-    def toggle_channel(self, channel_id: str, active: bool) -> bool:
-        channels = self.get_channels()
+    def toggle_channel(self, channel_id: str, active: bool, owner_email: str) -> bool:
+        channels = self.get_channels(owner_email)
         found = False
         for c in channels:
             if c['id'] == channel_id:
@@ -828,16 +946,29 @@ class NotificationStorage(SecurityStorage):
                 found = True
                 break
                 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
-                collection.update_one({'id': channel_id}, {'$set': {'active': active}})
+                collection.update_one({'id': channel_id, 'owner_email': owner_email}, {'$set': {'active': active}})
+                # Update local if it exists
+                all_chan = self._get_local_data(self.notification_file, [])
+                for i, c in enumerate(all_chan):
+                    if c['id'] == channel_id:
+                        all_chan[i]['active'] = active
+                        break
+                self._save_local_data(self.notification_file, all_chan)
                 return True
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url and found:
-            self._save_channels(channels)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to toggle channel in MongoDB: {e}")
+                return True
+        else:
+            # Local only
+            all_chan = self._get_local_data(self.notification_file, [])
+            for i, c in enumerate(all_chan):
+                if c['id'] == channel_id:
+                    all_chan[i]['active'] = active
+                    break
+            self._save_local_data(self.notification_file, all_chan)
             return True
         return found
