@@ -272,12 +272,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleTestChannel = async () => {
         try {
-            const res = await fetch(`${BACKEND_URL}/integrations/connect`, {
+            const res = await fetch(`${BACKEND_URL}/security/notifications/test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    tool_id: selectedTool.id,
-                    config: configData,
+                    type: showChannelForm,
+                    config: formData,
                     email: user.email
                 })
             });
@@ -864,14 +864,20 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                                 )}
 
                                 <div className="verification-actions">
-                                    {testPayloadStatus !== 'success' ? (
-                                        <button className="test-payload-btn" onClick={sendTestPayload} disabled={testPayloadStatus === 'sending'}>
-                                            {testPayloadStatus === 'sending' ? 'Sending...' : 'Send Test Alert'}
-                                            {testPayloadStatus === 'sending' ? <Loader2 className="animate-spin" size={18} /> : <Activity size={18} />}
-                                        </button>
+                                    {selectedTool.id === 'webhook' ? (
+                                        testPayloadStatus !== 'success' ? (
+                                            <button className="test-payload-btn" onClick={sendTestPayload} disabled={testPayloadStatus === 'sending'}>
+                                                {testPayloadStatus === 'sending' ? 'Sending...' : 'Send Test Alert'}
+                                                {testPayloadStatus === 'sending' ? <Loader2 className="animate-spin" size={18} /> : <Activity size={18} />}
+                                            </button>
+                                        ) : (
+                                            <button className="finish-btn" onClick={onBack}>
+                                                Finish & Go to Dashboard
+                                            </button>
+                                        )
                                     ) : (
-                                        <button className="finish-btn" onClick={onBack}>
-                                            Finish & Go to Dashboard
+                                        <button className="finish-btn animate-pop-in" onClick={onBack}>
+                                            Complete & Go to Dashboard
                                         </button>
                                     )}
                                 </div>

@@ -449,18 +449,23 @@ class UserStorage:
         collection = self._get_collection("users")
         if collection is not None:
             try:
+                # IMPORTANT: Print to console for user to see in logs
+                print(f"DEBUG: Attempting to save user {email} to MongoDB...")
                 # We use upsert=True to ensure we don't duplicate on retries
                 collection.update_one({'email': email}, {'$set': new_user}, upsert=True)
-                logger.info(f"User {email} successfully persisted to MongoDB.")
+                logger.info(f"SUCCESS: User {email} successfully persisted to MongoDB.")
+                print(f"DEBUG: User {email} saved to MongoDB.")
                 # Parallel backup to local mirror
                 self._save_users(users)
                 return new_user
             except Exception as e:
+                print(f"DEBUG: ERROR saving to MongoDB: {e}")
                 logger.error(f"CRITICAL: Failed to save user {email} to MongoDB: {e}")
                 # Fallback to local mirror to prevent block
                 self._save_users(users)
                 return new_user
         else:
+            print(f"DEBUG: MongoDB NOT configured for user {email}. Saving to local users.json.")
             logger.info(f"MongoDB not configured. Saving user {email} to local storage only.")
             self._save_users(users)
             return new_user
@@ -630,12 +635,15 @@ class WebhookStorage:
         token = str(uuid.uuid4())
         webhook_id = str(uuid.uuid4())
         
+        # Ensure base_url is resolved safely for the URL field
+        webhook_url_effective = f"{self.base_url}/api/alert/{token}"
+        
         webhook_data = {
             "id": webhook_id,
             "owner_email": owner_email,
             "name": name,
             "token": token,
-            "url": f"{self.base_url}/api/alert/{token}",
+            "url": webhook_url_effective,
             "created_at": datetime.utcnow().isoformat(),
             "status": "active"
         }

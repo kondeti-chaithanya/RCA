@@ -12,6 +12,7 @@ import firebase_admin
 from firebase_admin import auth, credentials
 from orchestrator import InvestigationOrchestrator
 from config import load_config
+from utils.notifiers import NotificationManager
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -572,7 +573,6 @@ async def send_incident_alert(incident_id: str, data: Dict[str, str], request: R
     
     # Broadcast to notification channels
     channels = orchestrator.notifications.get_channels(email)
-    from utils.notifiers import NotificationManager
     nm = NotificationManager(channels)
     nm.broadcast(
         alert_name=f"ESCALATION: {incident.get('alert_name')}",
