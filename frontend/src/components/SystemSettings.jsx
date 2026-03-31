@@ -843,7 +843,15 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                                 <div className="success-icon">
                                     {testPayloadStatus === 'success' ? <CheckCircle2 size={80} color="#00FFCA" /> : <Zap size={80} color="#7C3AED" />}
                                 </div>
-                                <h1>{testPayloadStatus === 'success' ? 'Connection Verified!' : testPayloadStatus === 'error' ? 'Transmission Failed' : 'Step 3: Verification'}</h1>
+                                <h1>{
+                                    selectedTool.id !== 'webhook'
+                                        ? 'Complete & Go to Dashboard'
+                                        : testPayloadStatus === 'success'
+                                            ? 'Complete & Go to Dashboard'
+                                            : testPayloadStatus === 'error'
+                                                ? 'Transmission Failed'
+                                                : 'Step 3: Verification'
+                                }</h1>
                                 <p>{testPayloadStatus === 'success'
                                     ? 'Your endpoint is successfully receiving signals. You are all set!'
                                     : testPayloadStatus === 'error'
