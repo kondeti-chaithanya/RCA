@@ -93,13 +93,20 @@ async def receive_alert(payload: AlertPayload, background_tasks: BackgroundTasks
     return {"status": "accepted", "message": f"Processing {len(payload.alerts)} alerts for {owner_email}"}
 
 @api_router.get("/stats")
-async def get_stats(email: str, filter: str = "month"):
+async def get_stats(email: Optional[str] = None, filter: str = "month"):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
+    if not email:
+        return {
+            "total": 0, "open": 0, "closed": 0, "critical": 0,
+            "avg_confidence": 0, "trend": 0, "accuracy": 0, "uptime": 100,
+            "time_filter": filter, "status": "healthy", "severity_trends": []
+        }
     return orchestrator.storage.get_stats(owner_email=email, time_filter=filter)
 
 @api_router.get("/incidents")
-async def get_incidents(email: str, status: Optional[str] = None, time: str = "all", priority: Optional[str] = None):
+async def get_incidents(email: Optional[str] = None, status: Optional[str] = None, time: str = "all", priority: Optional[str] = None):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
+    if not email: return []
     incidents = orchestrator.storage.get_incidents(email)
     
     # Filter by time
@@ -173,8 +180,9 @@ async def resolve_all_incidents(data: Dict[str, str], request: Request):
     return {"status": "success", "count": count}
 
 @api_router.get("/health/services")
-async def get_service_health(email: str):
+async def get_service_health(email: Optional[str] = None):
     if not orchestrator: return {"error": "Orchestrator not initialized"}
+    if not email: return []
     return orchestrator.storage.get_service_health(email) # Service health is scoped to user incidents
 
 @api_router.get("/health")
