@@ -15,15 +15,25 @@ class InvestigationOrchestrator:
     def __init__(self, config):
         self.config = config
         self._crew = None
+        
+        db_url = config.database.url if hasattr(config.database, 'url') else None
+        
+        # Diagnostic logging for storage initialization
+        if db_url:
+             masked_url = f"{db_url[:10]}...@{db_url.split('@')[-1]}" if '@' in db_url else db_url
+             logger.info(f"Initializing Storage with DB URL: {masked_url}")
+        else:
+             logger.warning("Initializing Storage with NO Database URL (Falling back to local JSON)")
+
         self.storage = IncidentStorage(config.database)
-        self.users = UserStorage(config.database.url if hasattr(config.database, 'url') else None)
-        self.integrations = IntegrationStorage(config.database.url if hasattr(config.database, 'url') else None)
+        self.users = UserStorage(db_url)
+        self.integrations = IntegrationStorage(db_url)
         self.webhooks = WebhookStorage(
-            db_url=config.database.url if hasattr(config.database, 'url') else None,
+            db_url=db_url,
             base_url=config.webhook.base_url
         )
-        self.security = SecurityStorage(config.database.url if hasattr(config.database, 'url') else None)
-        self.notifications = NotificationStorage(config.database.url if hasattr(config.database, 'url') else None)
+        self.security = SecurityStorage(db_url)
+        self.notifications = NotificationStorage(db_url)
 
     def _apply_integrations_to_config(self, owner_email: str):
         """Map connected tool credentials to DebuggerConfig fields for a specific owner."""

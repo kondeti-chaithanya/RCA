@@ -50,6 +50,15 @@ async def startup_event():
     global orchestrator
     config = load_config()
     logger.info(f"AIOps Config: Webhook Base URL = {config.webhook.base_url}")
+    
+    # Masked connection string for debugging
+    db_url = config.database.url or "NONE"
+    if db_url.startswith("mongodb"):
+        prefix = db_url.split("@")[-1] if "@" in db_url else db_url
+        logger.info(f"AIOps Config: Database URL (Masked) = {db_url[:10]}...@{prefix}")
+    else:
+         logger.info(f"AIOps Config: Database URL = {db_url}")
+         
     orchestrator = InvestigationOrchestrator(config)
     logger.info("AIOps Orchestrator initialized")
 

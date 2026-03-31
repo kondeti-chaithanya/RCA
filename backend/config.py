@@ -194,15 +194,36 @@ def validate_code_path(code_path: str) -> Optional[str]:
 def get_env_overrides() -> Dict[str, Any]:
     """
     Scans environment variables for RCA_ prefixed keys and maps them to config fields.
-    Format: RCA_SECTION_SUBKEY (e.g. RCA_DATABASE_URL, RCA_LLM_MODEL)
+    Also supports standard infrastructure fallbacks (e.g., MONGODB_URI, DATABASE_URL).
     """
     overrides = {}
-    # List of known sections to guide the split logic
     valid_sections = [
         "llm", "phoenix", "observability", "slack", "database", 
         "webhook", "aws", "newrelic", "datadog", "custom_api"
     ]
     
+    # Standard Fallbacks Mapping (Standard Key -> (Section, Subkey))
+    STANDARD_FALLBACKS = {
+        "MONGODB_URI": ("database", "url"),
+        "DATABASE_URL": ("database", "url"),
+        "OPENAI_API_KEY": ("llm", "api_key"),
+        "ANTHROPIC_API_KEY": ("llm", "api_key"),
+        "GOOGLE_API_KEY": ("llm", "api_key"),
+        "AWS_REGION": ("aws", "region"),
+        "AWS_DEFAULT_REGION": ("aws", "region"),
+        "AWS_ACCESS_KEY_ID": ("aws", "access_key_id"),
+        "AWS_SECRET_ACCESS_KEY": ("aws", "secret_access_key"),
+        "CW_REGION": ("aws", "region")
+    }
+
+    # 1. Process Standard Fallbacks first (lower precedence)
+    for env_key, (section, subkey) in STANDARD_FALLBACKS.items():
+        val = os.environ.get(env_key)
+        if val and val.strip():
+            if section not in overrides: overrides[section] = {}
+            overrides[section][subkey] = val
+
+    # 2. Process RCA_ Prefixed Overrides (higher precedence)
     for key, value in os.environ.items():
         if not key.startswith("RCA_"):
             continue
@@ -211,15 +232,12 @@ def get_env_overrides() -> Dict[str, Any]:
         if not parts:
             continue
             
-        # Detect the section and the subkey
         section = None
         subkey = None
         
-        # Priority 1: Check if the first part is a multi-word section (e.g., custom_api)
         if len(parts) > 1 and f"{parts[0]}_{parts[1]}" in valid_sections:
             section = f"{parts[0]}_{parts[1]}"
             subkey = "_".join(parts[2:])
-        # Priority 2: Check if the first part is a single-word section (e.g., webhook)
         elif parts[0] in valid_sections:
             section = parts[0]
             subkey = "_".join(parts[1:])
@@ -230,12 +248,10 @@ def get_env_overrides() -> Dict[str, Any]:
         if section not in overrides:
             overrides[section] = {}
             
-        # Mapping specific aliases for common variations
         if subkey == "apikey": subkey = "api_key"
         if subkey == "model": subkey = "model_name"
         if subkey == "baseurl": subkey = "base_url"
         
-        # Defensive check: Only apply if value is NOT an empty string
         if value and value.strip():
             overrides[section][subkey] = value
         

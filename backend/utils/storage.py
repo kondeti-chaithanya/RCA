@@ -375,14 +375,18 @@ class UserStorage:
 
     def _get_collection(self, collection_name: str):
         if not self.db_url or not self.db_url.startswith("mongodb"):
-            # logger.debug(f"MongoDB not configured for UserStorage")
-            return None
+             # print(f"DEBUG: UserStorage MongoDB NOT Configured. db_url Type: {type(self.db_url)}")
+             if not self.db_url:
+                  logger.warning(f"UserStorage: db_url is None or Empty. Skipping MongoDB connection.")
+             elif not self.db_url.startswith("mongodb"):
+                  logger.warning(f"UserStorage: db_url '{self.db_url[:10]}...' does not start with 'mongodb'. Skipping.")
+             return None
             
         if not self._client:
             try:
                 # Critical check for Atlas protocol support
                 if "+srv" in self.db_url and not HAS_DNS:
-                    logger.error("CRITICAL: MongoDB Atlas connection requires 'dnspython' package. Please run: pip install dnspython")
+                    logger.error("CRITICAL: MongoDB Atlas connection (+srv) requires 'dnspython' package. Please check: pip list | grep dnspython")
                     return None
                     
                 # Add timeouts to prevent long hangs (especially with Atlas)
