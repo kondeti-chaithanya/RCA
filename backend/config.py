@@ -8,10 +8,8 @@ from dotenv import load_dotenv
 
 from utils.constants import ENV_VARS, DEFAULT_API_BASES
 
-# Load environment variables from standard and production env files.
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
-load_dotenv(BASE_DIR / ".env.production", override=False)
+# Load environment variables from .env file
+load_dotenv()
 
 class LLMConfig(BaseModel):
     """Configuration for the LLM provider."""
@@ -80,23 +78,13 @@ class CustomApiConfig(BaseModel):
     auth_prefix: str = Field("Bearer", description="Prefix for the auth header value (e.g. Bearer, Token, or empty)")
 
 
-class GitHubConfig(BaseModel):
-    """Configuration for GitHub repository access."""
-    token: Optional[str] = Field(None, description="GitHub personal access token for private repositories")
-    base_url: str = Field("https://api.github.com", description="GitHub REST API base URL")
-    default_repo: Optional[str] = Field(None, description="Default owner/repo used for code lookups")
-    default_ref: str = Field("main", description="Default Git ref or branch used for file fetches")
-
 
 class WebhookConfig(BaseModel):
     """Configuration for the Alert Receiver API."""
     host: str = Field("0.0.0.0", description="API host")
     port: int = Field(8000, description="API port")
     enabled: bool = Field(False, description="Enable Alert Receiver API")
-    base_url: str = Field(
-        default_factory=lambda: os.getenv("RCA_WEBHOOK_BASE_URL", "http://localhost:8000"),
-        description="Public base URL for generating webhook links; set this to your ALB DNS in production",
-    )
+    base_url: str = Field("http://localhost:8000", description="Base URL for generating webhook links (e.g. ALB DNS)")
 
     class Config:
         populate_by_name = True
@@ -115,8 +103,6 @@ class DebuggerConfig(BaseModel):
     newrelic: NewRelicConfig = Field(default_factory=NewRelicConfig, description="New Relic configuration")
     datadog: DatadogConfig = Field(default_factory=DatadogConfig, description="Datadog configuration")
     custom_api: CustomApiConfig = Field(default_factory=CustomApiConfig, description="Custom API configuration")
-    github: GitHubConfig = Field(default_factory=GitHubConfig, description="GitHub integration configuration")
-    runtime_context: Dict[str, Any] = Field(default_factory=dict, description="Per-alert runtime evidence and provider context")
     verbose: bool = Field(False, description="Enable verbose logging")
     analysis_mode: Optional[str] = Field(None, description="Log analysis mode: frequent, latest, or all")
     time_window_hours: Optional[int] = Field(None, description="Time window (in hours) for log analysis")
@@ -131,10 +117,8 @@ def find_config_file() -> Optional[str]:
     Returns the path to the first config file found, or None if no config file is found.
     """
     # Common locations to check for config files
-    env_name = os.getenv("RCA_ENV", "").lower()
     locations = [
-        "config.production.yaml" if env_name == "production" else "config.yaml",
-        "config.yaml" if env_name == "production" else "config.production.yaml",
+        "config.yaml",
         os.path.expanduser("~/.config/multiagent-debugger/config.yaml"),
         "/etc/multiagent-debugger/config.yaml",
     ]
@@ -216,7 +200,7 @@ def get_env_overrides() -> Dict[str, Any]:
     # List of known sections to guide the split logic
     valid_sections = [
         "llm", "phoenix", "observability", "slack", "database", 
-        "webhook", "aws", "newrelic", "datadog", "custom_api", "github"
+        "webhook", "aws", "newrelic", "datadog", "custom_api"
     ]
     
     for key, value in os.environ.items():

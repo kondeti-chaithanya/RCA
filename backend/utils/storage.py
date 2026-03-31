@@ -575,38 +575,10 @@ class WebhookStorage:
     """
     def __init__(self, db_url: Optional[str] = None, base_url: str = "http://localhost:8000"):
         self.db_url = db_url
-        self.base_url = (base_url or "http://localhost:8000").rstrip("/")
+        self.base_url = base_url.rstrip("/")
         self.db_name = "rca_ai"
         self.local_storage = "webhooks.json"
         self._client = None
-
-    def resolve_base_url(self, request: Optional[Any] = None, base_url: Optional[str] = None) -> str:
-        """Resolve the public webhook URL, preferring ALB/reverse-proxy headers over localhost."""
-        env_base_url = os.getenv("RCA_WEBHOOK_BASE_URL", "").strip()
-        candidates: List[str] = []
-
-        if request is not None:
-            forwarded_proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-            forwarded_host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-            if forwarded_host:
-                candidates.append(f"{forwarded_proto}://{forwarded_host}".rstrip("/"))
-            if getattr(request, "base_url", None):
-                candidates.append(str(request.base_url).rstrip("/"))
-
-        candidates.extend([
-            (base_url or "").rstrip("/"),
-            env_base_url.rstrip("/"),
-            self.base_url.rstrip("/"),
-            "http://localhost:8000",
-        ])
-
-        for candidate in candidates:
-            if candidate:
-                self.base_url = candidate
-                return candidate
-
-        self.base_url = "http://localhost:8000"
-        return self.base_url
 
     def _get_collection(self, collection_name: str):
         if not self.db_url or not self.db_url.startswith("mongodb"): return None
@@ -663,7 +635,7 @@ class WebhookStorage:
             "owner_email": owner_email,
             "name": name,
             "token": token,
-            "url": f"{resolved_base_url}/api/alert/{token}",
+            "url": f"{self.base_url}/api/alert/{token}",
             "created_at": datetime.utcnow().isoformat(),
             "status": "active"
         }

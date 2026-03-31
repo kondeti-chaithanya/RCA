@@ -8,7 +8,6 @@ from crewai import Agent
 from crewai.tools import tool
 from crewai.tools import BaseTool
 from utils import get_verbose_flag, create_crewai_llm, get_agent_llm_config
-from tools.github_tool import GitHubCodeFetcher
 
 class CodeAgent:
     """Agent that analyzes code to find relevant information about API failures."""
@@ -20,8 +19,6 @@ class CodeAgent:
             config: Configuration dictionary with model settings
         """
         self.config = config
-        self.runtime_context = getattr(config, 'runtime_context', {}) if hasattr(config, 'runtime_context') else config.get("runtime_context", {}) if hasattr(config, 'get') else {}
-        self.github_config = getattr(config, 'github').model_dump() if hasattr(config, 'github') else config.get("github", {}) if hasattr(config, 'get') else {}
         
         # Handle both dict and DebuggerConfig objects
         if hasattr(config, 'llm'):
@@ -30,62 +27,6 @@ class CodeAgent:
         else:
             self.llm_config = config.get("llm", {})
             self.code_path = config.get("code_path", None)
-
-    def fetch_code_with_fallback(self, github_fetcher: Optional[GitHubCodeFetcher] = None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Fetch code from GitHub first, then fall back to local source files."""
-        merged_context = dict(self.runtime_context or {})
-        if context:
-            merged_context.update(context)
-
-        fetcher = github_fetcher or GitHubCodeFetcher(self.github_config)
-        repo = merged_context.get("repo") or merged_context.get("repository")
-        file_path = merged_context.get("file") or merged_context.get("file_path")
-        ref = merged_context.get("ref") or merged_context.get("branch")
-
-        if repo and file_path:
-            try:
-                github_result = fetcher.fetch_file_content(repo=repo, file_path=file_path, ref=ref)
-                if github_result.get("status") == "ok":
-                    github_result["fallback_used"] = False
-                    return github_result
-            except Exception as exc:
-                merged_context["github_error"] = str(exc)
-
-        local_candidates = []
-        if file_path:
-            local_candidates.append(file_path)
-            if self.code_path and not os.path.isabs(file_path):
-                local_candidates.append(os.path.join(self.code_path, file_path))
-
-        for local_file in local_candidates:
-            if not local_file or not os.path.exists(local_file) or not self._is_path_allowed(local_file):
-                continue
-            try:
-                with open(local_file, 'r', encoding='utf-8', errors='ignore') as handle:
-                    content = handle.read()
-                return {
-                    "status": "ok",
-                    "source": "local",
-                    "path": local_file,
-                    "content": content[:12000],
-                    "fallback_used": True,
-                }
-            except OSError as exc:
-                return {
-                    "status": "error",
-                    "source": "local",
-                    "path": local_file,
-                    "message": str(exc),
-                    "fallback_used": True,
-                }
-
-        return {
-            "status": "fallback",
-            "source": "local",
-            "path": file_path,
-            "message": "GitHub and local file fetch were unavailable; existing code-analysis tools will continue using configured code_path.",
-            "fallback_used": True,
-        }
         
     def create_agent(self, tools: List[BaseTool] = None) -> Agent:
         """Create and return the CrewAI agent.
@@ -128,9 +69,6 @@ class CodeAgent:
                 STEP 2: VALIDATE TARGET FILE PATH
                 - Check if the extracted target file path is within the configured code_path
                 - Set validation flags accordingly
-
-                Prefer GitHub-backed file content and commit context when it is present in the runtime context.
-                If GitHub is unavailable, continue with the existing local code analysis tools and configured code_path.
 
                 STEP 3: USE TOOLS WITH EXTRACTED INFORMATION
                 - Use directory_language_analyzer with error category based on error message and target file info
