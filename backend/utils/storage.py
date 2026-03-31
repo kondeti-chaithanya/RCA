@@ -69,17 +69,23 @@ class IncidentStorage:
             "rca_result": result
         }
         
-        # MongoDB sync
+        # MongoDB Primary Persistence
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
                 collection.insert_one(incident_data)
-                # logger.info("Incident saved to MongoDB")
-            except Exception as e:
-                logger.error(f"Failed to save to MongoDB: {str(e)}")
+                # Success in DB, also mirror to local for redundancy if desired
                 self._save_to_file(incident_data)
+                return incident_id
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save to MongoDB: {str(e)}")
+                # Even if DB fails, we have the local backup, but we must notify
+                self._save_to_file(incident_data)
+                return incident_id
         else:
+            # Fallback for local-only dev mode
             self._save_to_file(incident_data)
+            return incident_id
             
     def _get_severity_from_priority(self, priority: str) -> str:
         mapping = {
@@ -407,15 +413,23 @@ class UserStorage:
         }
         users.append(new_user)
         
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("users")
         if collection is not None:
             try:
                 collection.insert_one(new_user.copy())
-            except Exception: pass
+                # Parallel backup to local
+                self._save_users(users)
+                return new_user
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to sync user {email} to MongoDB: {e}")
+                # Baseline backup if DB fails
+                self._save_users(users)
+                return new_user
         else:
-            # Only save locally if Mongo is NOT configured
+            # Fallback for local-only dev mode
             self._save_users(users)
+            return new_user
 
         return new_user
 
@@ -501,12 +515,16 @@ class IntegrationStorage:
         
         integrations[tool_id.lower()] = integration_data
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("integrations")
         if collection is not None:
             try:
-                collection.update_one({'tool_id': tool_id}, {'$set': integration_data}, upsert=True)
-            except Exception: pass
+                collection.update_one({'tool_id': tool_id, 'owner_email': owner_email}, {'$set': integration_data}, upsert=True)
+                # Parallel backup
+                self._save_integrations(integrations)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save integration to MongoDB: {e}")
+                self._save_integrations(integrations)
         else:
             # Only save locally if Mongo is NOT configured
             self._save_integrations(integrations)
@@ -590,18 +608,22 @@ class WebhookStorage:
         
         webhooks[webhook_id] = webhook_data
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("webhooks")
         if collection is not None:
             try:
-                collection.update_one({'id': webhook_id}, {'$set': webhook_data}, upsert=True)
+                collection.update_one({'id': webhook_id, 'owner_email': owner_email}, {'$set': webhook_data}, upsert=True)
+                # Mirror to local for redundancy
+                self._save_webhooks(webhooks)
                 return webhook_data
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save webhook to MongoDB: {e}")
+                self._save_webhooks(webhooks)
+                return webhook_data
+        else:
+            # Only save locally if Mongo is NOT configured
             self._save_webhooks(webhooks)
-        return webhook_data
+            return webhook_data
 
     def get_webhooks(self, owner_email: str) -> List[Dict[str, Any]]:
         """Returns all generated webhooks for an owner."""
@@ -665,18 +687,22 @@ class SecurityStorage:
         }
         keys.append(new_key)
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("api_keys")
         if collection is not None:
             try:
                 collection.insert_one(new_key.copy())
+                # Mirror to local
+                self._save_local_data(self.local_keys_storage, keys)
                 return new_key
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save API key to MongoDB: {e}")
+                self._save_local_data(self.local_keys_storage, keys)
+                return new_key
+        else:
+            # Baseline locally
             self._save_local_data(self.local_keys_storage, keys)
-        return new_key
+            return new_key
 
     def revoke_api_key(self, key_id: str, owner_email: str) -> bool:
         keys = self.get_api_keys(owner_email)
@@ -719,12 +745,20 @@ class SecurityStorage:
         current.update(new_settings)
         current['owner_email'] = owner_email
 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("security_settings")
         if collection is not None:
             try:
                 collection.update_one({'owner_email': owner_email}, {'$set': current}, upsert=True)
-            except Exception: pass
+                # Mirror to local
+                all_set = self._get_local_data(self.local_settings_storage, {})
+                all_set[owner_email] = current
+                self._save_local_data(self.local_settings_storage, all_set)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save security settings to MongoDB: {e}")
+                all_set = self._get_local_data(self.local_settings_storage, {})
+                all_set[owner_email] = current
+                self._save_local_data(self.local_settings_storage, all_set)
         else:
             all_set = self._get_local_data(self.local_settings_storage, {})
             all_set[owner_email] = current
@@ -755,19 +789,27 @@ class SecurityStorage:
             "timestamp": datetime.utcnow().isoformat()
         }
         
+        # MongoDB Primary Sync
         collection = self._get_collection("audit_logs")
         if collection is not None:
             try:
                 collection.insert_one(log_entry.copy())
+                # Mirror to local
+                all_logs = self._get_local_data(self.local_logs_storage, [])
+                all_logs.append(log_entry)
+                self._save_local_data(self.local_logs_storage, all_logs)
                 return log_entry
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url:
-            logs = self.get_audit_logs(owner_email)
-            logs.append(log_entry)
-            self._save_local_data(self.local_logs_storage, logs)
-        return log_entry
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save audit log to MongoDB: {e}")
+                all_logs = self._get_local_data(self.local_logs_storage, [])
+                all_logs.append(log_entry)
+                self._save_local_data(self.local_logs_storage, all_logs)
+                return log_entry
+        else:
+            all_logs = self._get_local_data(self.local_logs_storage, [])
+            all_logs.append(log_entry)
+            self._save_local_data(self.local_logs_storage, all_logs)
+            return log_entry
 
 class NotificationStorage(SecurityStorage):
     """
@@ -825,34 +867,46 @@ class NotificationStorage(SecurityStorage):
             }
             channel_data = new_channel
         
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
-                collection.update_one({'id': channel_data['id']}, {'$set': {**channel_data, 'owner_email': owner_email}}, upsert=True)
+                collection.update_one({'id': channel_data['id'], 'owner_email': owner_email}, {'$set': channel_data}, upsert=True)
+                # Mirror to local
+                self._save_channels_local(channel_data)
                 return channel_data
-            except Exception: pass
-
-        # Fallback local
-        self._save_channels_local(channel_data)
-        return channel_data
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to save notification channel to MongoDB: {e}")
+                self._save_channels_local(channel_data)
+                return channel_data
+        else:
+            # Fallback local
+            self._save_channels_local(channel_data)
+            return channel_data
 
     def delete_channel(self, channel_id: str, owner_email: str) -> bool:
         channels = self.get_channels(owner_email)
         updated = [c for c in channels if c['id'] != channel_id]
         if len(updated) < len(channels):
-            # MongoDB Sync
+            # MongoDB Primary Sync
             collection = self._get_collection("notifications")
             if collection is not None:
                 try:
                     collection.delete_one({'id': channel_id, 'owner_email': owner_email})
+                    # Mirror delete to local if it exists
+                    all_chan = self._get_local_data(self.notification_file, [])
+                    updated_local = [c for c in all_chan if c['id'] != channel_id]
+                    self._save_local_data(self.notification_file, updated_local)
                     return True
-                except Exception: pass
-
-            # Only save locally if Mongo is NOT configured
-            if not self.db_url:
-                self._save_channels(updated)
-            return True
+                except Exception as e:
+                    logger.error(f"CRITICAL: Failed to delete channel from MongoDB: {e}")
+                    return True
+            else:
+                # Local only fallback
+                all_chan = self._get_local_data(self.notification_file, [])
+                updated_local = [c for c in all_chan if c['id'] != channel_id]
+                self._save_local_data(self.notification_file, updated_local)
+                return True
         return False
 
     def toggle_channel(self, channel_id: str, active: bool, owner_email: str) -> bool:
@@ -864,16 +918,29 @@ class NotificationStorage(SecurityStorage):
                 found = True
                 break
                 
-        # MongoDB Sync
+        # MongoDB Primary Sync
         collection = self._get_collection("notifications")
         if collection is not None:
             try:
                 collection.update_one({'id': channel_id, 'owner_email': owner_email}, {'$set': {'active': active}})
+                # Update local if it exists
+                all_chan = self._get_local_data(self.notification_file, [])
+                for i, c in enumerate(all_chan):
+                    if c['id'] == channel_id:
+                        all_chan[i]['active'] = active
+                        break
+                self._save_local_data(self.notification_file, all_chan)
                 return True
-            except Exception: pass
-
-        # Only save locally if Mongo is NOT configured
-        if not self.db_url and found:
-            self._save_channels(channels)
+            except Exception as e:
+                logger.error(f"CRITICAL: Failed to toggle channel in MongoDB: {e}")
+                return True
+        else:
+            # Local only
+            all_chan = self._get_local_data(self.notification_file, [])
+            for i, c in enumerate(all_chan):
+                if c['id'] == channel_id:
+                    all_chan[i]['active'] = active
+                    break
+            self._save_local_data(self.notification_file, all_chan)
             return True
         return found

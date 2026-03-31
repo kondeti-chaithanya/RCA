@@ -73,7 +73,7 @@ class KubernetesAgent:
         )
 
 class TraceAgent:
-    """Agent that analyzes distributed traces from Jaeger/OpenTelemetry."""
+    """Agent that analyzes distributed traces from OpenTelemetry."""
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config
@@ -100,9 +100,9 @@ class TraceAgent:
             max_iter=3,
             memory=False,
             instructions="""
-            Use your tools to query Jaeger traces.
-            Identify slow spans and services returning 5xx within a trace.
-            Provide a summary of the trace evidence.
+            Use your tools to query distributed traces from the available monitoring provider.
+            Identify slow spans, services returning errors (5xx), and cross-service latency bottlenecks.
+            Provide a structured summary of the trace evidence.
             """
 
 
