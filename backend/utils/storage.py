@@ -387,15 +387,16 @@ class UserStorage:
             json.dump(users, f, indent=2)
 
     def create_user(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Registers a new user."""
+        """Registers a new user, normalizing the email."""
+        email = user_data['email'].strip().lower()
         users = self._get_all_users()
         # Check if email exists
-        if any(u['email'] == user_data['email'] for u in users):
+        if any(u['email'].strip().lower() == email for u in users):
             raise ValueError("User already exists")
             
         new_user = {
             "id": str(uuid.uuid4()),
-            "email": user_data['email'],
+            "email": email,
             "password": user_data['password'], # In production, hash this!
             "firstName": user_data.get('firstName', ''),
             "lastName": user_data.get('lastName', ''),
@@ -419,10 +420,11 @@ class UserStorage:
         return new_user
 
     def verify_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
-        """Verifies credentials and returns user profile."""
+        """Verifies credentials with email normalization."""
+        norm_email = email.strip().lower()
         users = self._get_all_users()
         for user in users:
-            if user['email'] == email and user['password'] == password:
+            if user['email'].strip().lower() == norm_email and user['password'] == password:
                 # Return profile without password
                 profile = user.copy()
                 del profile['password']
@@ -430,10 +432,11 @@ class UserStorage:
         return None
 
     def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
-        """Retrieves a user by email, including private fields for internal use."""
+        """Retrieves a user by email with normalization."""
+        norm_email = email.strip().lower()
         users = self._get_all_users()
         for user in users:
-            if user['email'] == email:
+            if user['email'].strip().lower() == norm_email:
                 return user
         return None
 
