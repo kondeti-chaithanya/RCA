@@ -369,16 +369,38 @@ class UserStorage:
         self._client = None
 
     def _get_collection(self, collection_name: str):
-        if not self.db_url or not self.db_url.startswith("mongodb"): return None
-        if not self._client: self._client = pymongo.MongoClient(self.db_url)
+        if not self.db_url or not self.db_url.startswith("mongodb"):
+            # logger.debug(f"MongoDB not configured for UserStorage")
+            return None
+            
+        if not self._client:
+            try:
+                # Add timeouts to prevent long hangs (especially with Atlas)
+                self._client = pymongo.MongoClient(
+                    self.db_url, 
+                    serverSelectionTimeoutMS=5000, 
+                    connectTimeoutMS=5000,
+                    appName="RCA-Platform"
+                )
+                # Verify connection immediately
+                self._client.admin.command('ping')
+                logger.info(f"Successfully connected to MongoDB for {collection_name}")
+            except Exception as e:
+                logger.error(f"CRITICAL: MongoDB connection failed: {e}")
+                self._client = None
+                return None
+                
         return self._client.get_database(self.db_name).get_collection(collection_name)
         
     def _get_all_users(self) -> List[Dict[str, Any]]:
         collection = self._get_collection("users")
         if collection is not None:
             try:
-                return list(collection.find({}, {'_id': 0}))
-            except Exception: pass
+                users = list(collection.find({}, {'_id': 0}))
+                # logger.info(f"Retrieved {len(users)} users from MongoDB")
+                return users
+            except Exception as e:
+                logger.warning(f"Failed to fetch users from MongoDB: {e}. Falling back to local mirror.")
             
         if os.path.exists(self.local_storage):
             try:
@@ -417,17 +439,19 @@ class UserStorage:
         collection = self._get_collection("users")
         if collection is not None:
             try:
-                collection.insert_one(new_user.copy())
-                # Parallel backup to local
+                # We use upsert=True to ensure we don't duplicate on retries
+                collection.update_one({'email': email}, {'$set': new_user}, upsert=True)
+                logger.info(f"User {email} successfully persisted to MongoDB.")
+                # Parallel backup to local mirror
                 self._save_users(users)
                 return new_user
             except Exception as e:
-                logger.error(f"CRITICAL: Failed to sync user {email} to MongoDB: {e}")
-                # Baseline backup if DB fails
+                logger.error(f"CRITICAL: Failed to save user {email} to MongoDB: {e}")
+                # Fallback to local mirror to prevent block
                 self._save_users(users)
                 return new_user
         else:
-            # Fallback for local-only dev mode
+            logger.info(f"MongoDB not configured. Saving user {email} to local storage only.")
             self._save_users(users)
             return new_user
 
