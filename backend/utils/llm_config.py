@@ -489,9 +489,11 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
     
     try:
         # Build base configuration
+        # Avoid forcing native providers for Gemini/Google. Using model-prefix routing
+        # (e.g. gemini/...) works without requiring crewai[google-genai] at runtime.
         llm_config = {
             "model": model,
-            "provider": provider if provider.lower() not in ["custom", "openai"] else None,
+            "provider": provider if provider.lower() not in ["custom", "openai", "gemini", "google"] else None,
             "temperature": temperature,
             **additional_params  # Include additional parameters
         }
