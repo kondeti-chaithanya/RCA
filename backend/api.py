@@ -105,8 +105,20 @@ class InviteUserRequest(BaseModel):
 
 @api_router.post("/alert")
 @api_router.post("/alert/{token}")
-async def receive_alert(payload: AlertPayload, background_tasks: BackgroundTasks, token: Optional[str] = None):
+@api_router.get("/alert/{token}")
+async def receive_alert(request: Request, background_tasks: BackgroundTasks, token: Optional[str] = None):
     """Secure intake for alerts with OrgID attribution."""
+    # Handle GET requests for simple connectivity tests
+    if request.method == "GET":
+        return {"status": "active", "message": "Webhook endpoint is reachable. Now send a POST alert signal to verify ingestion."}
+
+    # For POST, parse the body manually to avoid Pydantic validation errors on GET
+    try:
+        body = await request.json()
+        payload = AlertPayload(**body)
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"error": f"Invalid or missing alert payload: {str(e)}"})
+        
     owner_email = "system"
     org_id = None
     
