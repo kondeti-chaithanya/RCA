@@ -323,6 +323,27 @@ def load_config(config_path: str = None) -> DebuggerConfig:
         env_api_key = get_env_api_key(provider)
         if env_api_key:
             config_data["llm"]["api_key"] = env_api_key
+
+    # Smart fallback: if provider is still OpenAI default but only Google/Gemini key exists,
+    # switch to Gemini so agent creation does not fail on missing OPENAI_API_KEY.
+    openai_key = os.getenv("OPENAI_API_KEY")
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if (
+        provider == "openai"
+        and not config_data["llm"].get("api_key")
+        and not openai_key
+        and gemini_key
+    ):
+        logger.warning(
+            "No OPENAI_API_KEY found, but GEMINI_API_KEY/GOOGLE_API_KEY is present. "
+            "Auto-switching llm.provider to 'gemini'."
+        )
+        config_data["llm"]["provider"] = "gemini"
+        config_data["llm"]["api_key"] = gemini_key
+        current_model = config_data["llm"].get("model_name") or config_data["llm"].get("model")
+        if not current_model or current_model.lower().startswith("gpt-"):
+            config_data["llm"]["model_name"] = "gemini/gemini-1.5-flash"
+        provider = "gemini"
             
     if not llm_config.get("api_base"):
         env_api_base = get_env_api_base(provider)

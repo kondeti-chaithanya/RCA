@@ -226,10 +226,20 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
     else:
         provider = llm_config.get("provider", "openai").lower()
         
+    default_models = {
+        "openai": "gpt-4o-mini",
+        "anthropic": "claude-3-5-sonnet-20240620",
+        "gemini": "gemini/gemini-1.5-flash",
+        "google": "gemini/gemini-1.5-flash",
+    }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
     else:
-        model = llm_config.get("model_name", "gpt-4")
+        model = llm_config.get("model_name", default_models.get(provider, "gpt-4o-mini"))
+
+    # Guard against invalid provider/model combinations.
+    if provider in ("gemini", "google") and model and model.lower().startswith("gpt-"):
+        model = "gemini/gemini-1.5-flash"
         
     if hasattr(llm_config, 'temperature'):
         temperature = llm_config.temperature
@@ -511,10 +521,20 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
     else:
         provider = llm_config.get("provider", "openai").lower()
         
+    default_models = {
+        "openai": "gpt-4o-mini",
+        "anthropic": "claude-3-5-sonnet-20240620",
+        "gemini": "gemini/gemini-1.5-flash",
+        "google": "gemini/gemini-1.5-flash",
+    }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
     else:
-        model = llm_config.get("model_name", "gpt-4")
+        model = llm_config.get("model_name", default_models.get(provider, "gpt-4o-mini"))
+
+    # Guard against invalid provider/model combinations.
+    if provider in ("gemini", "google") and model and model.lower().startswith("gpt-"):
+        model = "gemini/gemini-1.5-flash"
         
     if hasattr(llm_config, 'temperature'):
         temperature = llm_config.temperature
