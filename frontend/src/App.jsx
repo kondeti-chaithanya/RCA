@@ -47,7 +47,7 @@ function App() {
 
   const handleSocialAuth = async (googleData) => {
     try {
-      const response = await fetch(`${BACKEND_URL}/auth/google`, {
+      const response = await fetch(`${BACKEND_URL}/api/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(googleData)
@@ -74,7 +74,7 @@ function App() {
       return await handleSocialAuth(userData);
     }
     try {
-      const response = await fetch(`${BACKEND_URL}/auth/signup`, {
+      const response = await fetch(`${BACKEND_URL}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(userData)
@@ -101,7 +101,7 @@ function App() {
       return await handleSocialAuth(loginData);
     }
     try {
-      const response = await fetch(`${BACKEND_URL}/auth/login`, {
+      const response = await fetch(`${BACKEND_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(loginData)
