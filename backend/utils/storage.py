@@ -44,6 +44,28 @@ class IncidentStorage:
                 
         db = self._client.get_database(self.db_name)
         return db.get_collection(collection_name)
+
+    def _get_all_incidents(self) -> List[Dict[str, Any]]:
+        """Retrieves all incidents from MongoDB or local mirror."""
+        collection = self._get_collection("incidents")
+        if collection is not None:
+            try:
+                return list(collection.find({}, {'_id': 0}))
+            except Exception as e:
+                logger.warning(f"Failed to fetch incidents from MongoDB: {e}")
+        
+        if os.path.exists(self.local_storage):
+            try:
+                with open(self.local_storage, 'r') as f:
+                    return json.load(f)
+            except Exception:
+                return []
+        return []
+
+    def _save_all_incidents(self, incidents: List[Dict[str, Any]]):
+        """Overwrites the local incidents.json mirror."""
+        with open(self.local_storage, 'w') as f:
+            json.dump(incidents, f, indent=2)
         
     def save_incident(self, alert_name: str, service: str, payload: Dict[str, Any], result: str, owner_email: str = "system", org_id: Optional[str] = None, confidence_score: Optional[float] = None) -> str:
         """
@@ -186,16 +208,11 @@ class IncidentStorage:
     def _save_to_file(self, data):
         """Append incident to a local JSON file."""
         try:
-            incidents = []
-            try:
-                with open(self.local_storage, 'r') as f:
-                    incidents = json.load(f)
-            except (FileNotFoundError, json.JSONDecodeError):
-                pass
-                
+            incidents = self._get_all_incidents()
             incidents.append(data)
-            with open(self.local_storage, 'w') as f:
-                json.dump(incidents, f, indent=2)
+            self._save_all_incidents(incidents)
+        except Exception as e:
+            logger.error(f"Failed to save incident to file: {e}")
             logger.info(f"Incident saved to {self.local_storage}")
         except Exception as e:
             logger.error(f"Failed to save incident to file: {str(e)}")
