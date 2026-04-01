@@ -102,6 +102,16 @@ class DebuggerCrew:
             'datadog': self.datadog_config
         }
         self.unified_log_tools = create_unified_log_tool(combined_obs_config)
+        logger.info(
+            "Observability sources configured | local_logs=%s prometheus=%s jaeger=%s aws_region=%s newrelic=%s datadog=%s custom_api=%s",
+            bool(self.log_paths),
+            bool(self.obs_config.get("prometheus_url")),
+            bool(self.obs_config.get("jaeger_url")),
+            self.aws_config.get("region"),
+            bool(self.newrelic_config.get("api_key") and self.newrelic_config.get("account_id")),
+            bool(self.datadog_config.get("api_key") and self.datadog_config.get("app_key")),
+            bool(self.custom_api_config.get("base_url") and self.custom_api_config.get("api_key"))
+        )
         
         # Create CrewAI agents with retry configuration
         try:

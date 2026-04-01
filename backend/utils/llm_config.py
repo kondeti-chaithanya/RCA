@@ -255,6 +255,11 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
     else:
         # Try to get from environment
         api_key = get_env_var_for_provider(provider, "api_key")
+
+    # If provider says OpenAI but key format is clearly Google AI key, auto-correct.
+    if provider == "openai" and api_key and str(api_key).startswith("AIza"):
+        provider = "gemini"
+        model = "gemini/gemini-1.5-flash"
         
     # Get API base from config or environment
     api_base = None
@@ -383,9 +388,29 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
     from crewai import LLM
     import os
     
+    # Normalize provider aliases
+    provider = (provider or "openai").lower()
+    if provider == "google":
+        provider = "gemini"
+
     # Set default for additional_params
     if additional_params is None:
         additional_params = {}
+
+    # Resolve API key from environment when not explicitly passed
+    if not api_key:
+        api_key = get_env_var_for_provider(provider, "api_key")
+
+    # Safety fallback: if config still points to OpenAI but only Gemini keys are available,
+    # auto-switch to Gemini so agent creation doesn't fail before observability tools run.
+    if provider in ["openai", "gpt"] and not api_key and not os.getenv("OPENAI_API_KEY"):
+        gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if gemini_key:
+            print("WARN: OPENAI_API_KEY missing; auto-switching LLM provider to Gemini.")
+            provider = "gemini"
+            api_key = gemini_key
+            if not model or model.lower().startswith("gpt-"):
+                model = "gemini/gemini-1.5-flash"
     
     # Set the API key in environment if provided
     if api_key:
@@ -545,6 +570,13 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
         api_key = llm_config.api_key
     else:
         api_key = llm_config.get("api_key")
+    if not api_key:
+        api_key = get_env_var_for_provider(provider, "api_key")
+
+    # If provider says OpenAI but key format is clearly Google AI key, auto-correct.
+    if provider == "openai" and api_key and str(api_key).startswith("AIza"):
+        provider = "gemini"
+        model = "gemini/gemini-1.5-flash"
         
     if hasattr(llm_config, 'api_base'):
         api_base = llm_config.api_base
