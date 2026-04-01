@@ -2,7 +2,10 @@ name: Deploy RCA Platform to ECS
 
 on:
   push:
-    branches: [feat/fixes]
+    branches:
+      - main
+      - feat/*
+      
 
 env:
   AWS_REGION: ap-south-1
