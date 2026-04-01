@@ -1,4 +1,5 @@
-from fastapi import FastAPI, Request, BackgroundTasks, Depends
+from fastapi import FastAPI, Request, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -27,7 +28,7 @@ api_router = APIRouter(prefix="/api")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://localhost:8000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -140,7 +141,7 @@ async def signup(request: SignupRequest):
         access_token = create_access_token(data={"sub": user["email"], "role": user["role"], "org_id": user.get("org_id")})
         return {"message": "User created successfully", "access_token": access_token, "user": user}
     except ValueError as e:
-        return {"error": str(e)}, 400
+        return JSONResponse(status_code=400, content={"error": str(e)})
 
 @api_router.post("/auth/login")
 async def login(request: LoginRequest):
@@ -148,7 +149,7 @@ async def login(request: LoginRequest):
     config = load_config()
     storage = UserStorage(config.database.url)
     user = storage.verify_user(request.email, request.password)
-    if not user: return {"error": "Invalid email or password"}, 401
+    if not user: return JSONResponse(status_code=401, content={"error": "Invalid email or password"})
         
     access_token = create_access_token(data={"sub": user["email"], "role": user.get("role", "viewer"), "org_id": user.get("org_id")})
     refresh_token = create_refresh_token(data={"sub": user["email"]})
@@ -160,7 +161,7 @@ async def get_me(payload: dict = Depends(get_current_user_token_payload)):
     config = load_config()
     storage = UserStorage(config.database.url)
     user = storage.get_user_by_email(payload["sub"])
-    if not user: return {"error": "User not found"}, 404
+    if not user: return JSONResponse(status_code=404, content={"error": "User not found"})
     if "password_hash" in user: del user["password_hash"]
     if "password" in user: del user["password"]
     return user
@@ -175,11 +176,11 @@ async def change_password(request: ChangePasswordRequest, payload: dict = Depend
     
     stored_hash = user.get("password_hash")
     if stored_hash and not verify_password(request.oldPassword, stored_hash):
-        return {"error": "Current password incorrect"}, 400
+        return JSONResponse(status_code=400, content={"error": "Current password incorrect"})
         
     success = storage.update_user(payload["sub"], {"password": request.newPassword, "is_temporary_password": False})
     if success: return {"message": "Password updated successfully"}
-    return {"error": "Failed to update password"}, 500
+    return JSONResponse(status_code=500, content={"error": "Failed to update password"})
 
 @api_router.post("/auth/google")
 async def google_auth(data: Dict[str, Any], request: Request):
@@ -191,7 +192,7 @@ async def google_auth(data: Dict[str, Any], request: Request):
 
     try:
         decoded_token = auth.verify_id_token(id_token)
-        if decoded_token.get("email") != email: return {"error": "Email mismatch"}, 401
+        if decoded_token.get("email") != email: return JSONResponse(status_code=401, content={"error": "Email mismatch"})
     except Exception as e:
         logger.warning(f"Google Token Verification Fallback: {e}")
 
@@ -223,7 +224,7 @@ async def admin_invite(request: InviteUserRequest, background_tasks: BackgroundT
         })
         background_tasks.add_task(email_service.send_invitation, request.email, temp_password, payload.get("firstName", "Admin"))
         return {"message": "Invitation sent"}
-    except ValueError as e: return {"error": str(e)}, 400
+    except ValueError as e: return JSONResponse(status_code=400, content={"error": str(e)})
 
 @api_router.get("/admin/users")
 async def list_admin_users(payload: dict = Depends(require_admin)):
@@ -241,9 +242,9 @@ async def update_user_role(email: str, role: str, payload: dict = Depends(requir
     storage = UserStorage(load_config().database.url)
     org_id = payload.get("org_id")
     target = storage.get_user_by_email(email)
-    if not target or target.get("org_id") != org_id: return {"error": "Denied"}, 404
+    if not target or target.get("org_id") != org_id: return JSONResponse(status_code=404, content={"error": "Denied"})
     if storage.update_user(email, {"role": role}): return {"message": "Role updated"}
-    return {"error": "Failed"}, 500
+    return JSONResponse(status_code=500, content={"error": "Failed"})
 
 # --- DATA ROUTES (SCOPED BY ORG) ---
 
@@ -265,7 +266,7 @@ async def update_status(incident_id: str, data: Dict[str, str], payload: dict = 
         org_id=payload.get("org_id")
     )
     if success: return {"message": "Status updated"}
-    return {"error": "Failed to update status"}, 500
+    return JSONResponse(status_code=500, content={"error": "Failed to update status"})
 
 @api_router.post("/incidents/{incident_id}/send-alert")
 async def send_incident_alert(incident_id: str, data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
