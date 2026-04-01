@@ -21,7 +21,14 @@ function App() {
   const [selectedRcaId, setSelectedRcaId] = useState(null);
   const [user, setUser] = useState(() => {
     const savedUser = localStorage.getItem('rca_user');
-    return savedUser ? JSON.parse(savedUser) : null;
+    if (!savedUser) return null;
+    const parsed = JSON.parse(savedUser);
+    // Safety check for legacy sessions or malformed data
+    if (!parsed.access_token && !parsed.is_temporary_password) {
+      localStorage.removeItem('rca_user');
+      return null;
+    }
+    return parsed;
   });
   const [isAuthenticated, setIsAuthenticated] = useState(() => !!localStorage.getItem('rca_user'));
 
@@ -57,9 +64,10 @@ function App() {
         alert(data.message || data.error);
         return { error: true };
       }
-      setUser(data.user);
+      const completeUser = { ...data.user, access_token: data.access_token };
+      setUser(completeUser);
       setIsAuthenticated(true);
-      localStorage.setItem('rca_user', JSON.stringify(data.user));
+      localStorage.setItem('rca_user', JSON.stringify(completeUser));
       setView('dashboard');
       return { success: true };
     } catch (error) {

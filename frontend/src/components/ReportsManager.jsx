@@ -31,6 +31,7 @@ const ReportsManager = ({ user, initialIncidentId }) => {
     }, []);
 
     const fetchIncidents = async () => {
+        if (!user?.access_token) return;
         try {
             setLoading(true);
             const response = await fetch(`${BACKEND_URL}/api/incidents`, {

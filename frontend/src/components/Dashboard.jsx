@@ -48,6 +48,11 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
     }, [timeFilter]);
 
     const fetchDashboardData = async () => {
+        if (!user?.access_token) {
+            console.warn("No access token available for dashboard fetch");
+            setLoading(false);
+            return;
+        }
         try {
             setLoading(true);
             const [statsRes, incidentsRes, healthRes] = await Promise.all([

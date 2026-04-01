@@ -15,6 +15,7 @@ const AdminDashboard = ({ user, onLogout }) => {
     const [message, setMessage] = useState(null);
 
     const fetchUsers = async () => {
+        if (!user?.access_token) return;
         try {
             const response = await fetch(`${BACKEND_URL}/api/admin/users`, {
                 headers: {

@@ -44,6 +44,11 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
     }, [filters.status, filters.time, filters.priority]);
 
     const fetchIncidents = async () => {
+        if (!user?.access_token) {
+            console.warn("No token for incidents fetch");
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
             const query = new URLSearchParams({
