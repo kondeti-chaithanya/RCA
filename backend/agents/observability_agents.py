@@ -73,11 +73,7 @@ class KubernetesAgent:
         )
 
 class TraceAgent:
-<<<<<<< HEAD
-    """Agent that analyzes distributed traces from OpenTelemetry."""
-=======
     """Agent that analyzes distributed traces from Jaeger/OpenTelemetry."""
->>>>>>> parent of ae412f6 (updated with providers/for real telemetry)
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config

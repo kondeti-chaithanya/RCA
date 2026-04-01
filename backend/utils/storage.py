@@ -205,17 +205,21 @@ class IncidentStorage:
                 
         return count
 
-    def _save_to_file(self, data):
-        """Append incident to a local JSON file."""
+    def _save_to_file(self, data: Dict[str, Any]):
+        """Append incident to a local JSON file for secondary persistence."""
         try:
+            # Create a serializable copy (handles MongoDB ObjectId)
+            serializable_data = data.copy()
+            if '_id' in serializable_data:
+                serializable_data['_id'] = str(serializable_data['_id'])
+            
             incidents = self._get_all_incidents()
-            incidents.append(data)
+            # Ensure the mirror doesn't grow indefinitely if MongoDB is out of sync
+            # but for now, we follow the append logic
+            incidents.append(serializable_data)
             self._save_all_incidents(incidents)
         except Exception as e:
-            logger.error(f"Failed to save incident to file: {e}")
-            logger.info(f"Incident saved to {self.local_storage}")
-        except Exception as e:
-            logger.error(f"Failed to save incident to file: {str(e)}")
+            logger.error(f"Failed to save incident to local mirror: {str(e)}")
 
     def _save_to_postgresql(self, data):
         """Placeholder for PostgreSQL implementation."""

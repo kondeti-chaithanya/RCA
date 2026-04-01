@@ -210,7 +210,7 @@ def get_env_overrides() -> Dict[str, Any]:
     overrides = {}
     valid_sections = [
         "llm", "phoenix", "observability", "slack", "database", 
-        "webhook", "aws", "newrelic", "datadog", "custom_api"
+        "webhook", "aws", "newrelic", "datadog", "custom_api", "email"
     ]
     
     # Standard Fallbacks Mapping (Standard Key -> (Section, Subkey))

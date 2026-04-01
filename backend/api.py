@@ -222,7 +222,7 @@ async def admin_invite(request: InviteUserRequest, background_tasks: BackgroundT
             "email": request.email, "firstName": request.firstName, "lastName": request.lastName,
             "role": request.role, "org_id": org_id, "password": temp_password, "is_temporary_password": True
         })
-        background_tasks.add_task(email_service.send_invitation, request.email, temp_password, payload.get("firstName", "Admin"))
+        background_tasks.add_task(email_service.send_invitation, request.email, temp_password, payload.get("firstName", "Admin"), payload.get("sub"))
         return {"message": "Invitation sent"}
     except ValueError as e: return JSONResponse(status_code=400, content={"error": str(e)})
 
