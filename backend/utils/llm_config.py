@@ -506,11 +506,41 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
         if not llm_config.get("provider"):
             del llm_config["provider"]
 
-        llm = LLM(**llm_config)
-        
-        return llm
+        return LLM(**llm_config)
         
     except Exception as e:
+        # Fallback: some environments don't have native provider extras (e.g. crewai[google-genai]).
+        # Retry with LiteLLM-style model routing by removing provider.
+        msg = str(e).lower()
+        missing_native_provider = any(s in msg for s in [
+            "native provider not available",
+            "error importing native provider",
+            "google gen ai native provider not available",
+            "crewai[google-genai]"
+        ])
+        if missing_native_provider:
+            print(
+                f"WARN: Native provider for '{provider}' is unavailable. "
+                "Retrying with provider-agnostic LiteLLM routing."
+            )
+            retry_config = {
+                "model": model,
+                "temperature": temperature,
+                **additional_params
+            }
+            if api_key:
+                retry_config["api_key"] = api_key
+            if api_base:
+                retry_config["base_url"] = api_base
+            try:
+                return LLM(**retry_config)
+            except Exception as retry_err:
+                print(f"ERROR: LiteLLM fallback failed for {provider}: {retry_err}")
+                print(f"DEBUG: Model: {model}, API Key: {'Set' if api_key else 'None'}")
+                import traceback
+                print(traceback.format_exc())
+                raise retry_err
+
         print(f"ERROR: Failed to instantiate {provider} LLM: {e}")
         print(f"DEBUG: Model: {model}, API Key: {'Set' if api_key else 'None'}")
         import traceback
