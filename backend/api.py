@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Request, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+import requests
 from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
@@ -8,6 +9,7 @@ import logging
 import pyotp
 import os
 import uuid
+import json
 from datetime import datetime
 import firebase_admin
 from firebase_admin import auth, credentials
@@ -115,7 +117,53 @@ async def receive_alert(request: Request, background_tasks: BackgroundTasks, tok
     # For POST, parse the body manually to avoid Pydantic validation errors on GET
     try:
         body = await request.json()
-        payload = AlertPayload(**body)
+        
+        # Handle AWS SNS Subscription Confirmation
+        if body.get("Type") == "SubscriptionConfirmation":
+            subscribe_url = body.get("SubscribeURL")
+            if subscribe_url:
+                logger.info(f"Confirming AWS SNS Subscription: {subscribe_url}")
+                requests.get(subscribe_url)
+                return {"status": "confirmed", "message": "SNS Subscription confirmed successfully"}
+
+        # Handle AWS SNS Notification (CloudWatch)
+        if body.get("Type") == "Notification":
+            sns_message = body.get("Message")
+            try:
+                # CloudWatch usually sends a JSON string in the Message field
+                msg_data = json.loads(sns_message) if isinstance(sns_message, str) else sns_message
+                
+                # Transform CloudWatch Alarm to AlertPayload format
+                alert = {
+                    "status": "firing" if msg_data.get("NewStateValue") == "ALARM" else "resolved",
+                    "labels": {
+                        "alertname": msg_data.get("AlarmName", "CloudWatchAlert"),
+                        "severity": "critical" if msg_data.get("NewStateValue") == "ALARM" else "info",
+                        "service": msg_data.get("AlarmDescription", "AWS-CloudWatch"),
+                        "region": msg_data.get("Region"),
+                        "account": msg_data.get("AWSAccountId")
+                    },
+                    "annotations": {
+                        "summary": msg_data.get("NewStateReason", "CloudWatch Threshold Crossed"),
+                        "description": f"CloudWatch Alarm {msg_data.get('AlarmName')} transitioned from {msg_data.get('OldStateValue')} to {msg_data.get('NewStateValue')}"
+                    },
+                    "startsAt": msg_data.get("StateChangeTime", datetime.utcnow().isoformat())
+                }
+                payload = AlertPayload(alerts=[alert], receiver="aws-sns-cloudwatch")
+            except Exception as e:
+                logger.warning(f"Failed to parse SNS Message as CloudWatch JSON: {e}")
+                # Fallback to plain text message
+                alert = {
+                    "status": "firing",
+                    "labels": {"alertname": body.get("Subject", "AWS SNS Notification"), "severity": "info", "service": "AWS-SNS"},
+                    "annotations": {"summary": sns_message},
+                    "startsAt": datetime.utcnow().isoformat()
+                }
+                payload = AlertPayload(alerts=[alert], receiver="aws-sns-plain")
+        else:
+            # Standard Prometheus/Alertmanager format
+            payload = AlertPayload(**body)
+            
     except Exception as e:
         return JSONResponse(status_code=400, content={"error": f"Invalid or missing alert payload: {str(e)}"})
         
