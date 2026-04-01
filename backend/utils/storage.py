@@ -94,9 +94,10 @@ class IncidentStorage:
         }
         return mapping.get(priority, "Moderate")
 
-    def update_incident_status(self, incident_id: str, status: str, owner_email: str) -> bool:
-        """Updates the status of an existing incident, scoped to an owner."""
-        incidents = self.get_incidents(owner_email)
+    def update_incident_status(self, incident_id: str, status: str, owner_email: str, org_id: Optional[str] = None) -> bool:
+        """Updates the status of an existing incident, scoped to the Pool (Org) or Individual."""
+        # Use Pool-aware fetch
+        incidents = self.get_incidents(owner_email, org_id)
         found = False
         updated_inc = None
         for inc in incidents:
@@ -113,21 +114,30 @@ class IncidentStorage:
             collection = self._get_collection("incidents")
             if collection is not None:
                 try:
-                    collection.update_one({'id': incident_id, 'owner_email': owner_email}, {'$set': {
+                    # Enforce Pool scoping for the update
+                    query = {'id': incident_id}
+                    if org_id: query['org_id'] = org_id
+                    else: query['owner_email'] = owner_email
+                    
+                    collection.update_one(query, {'$set': {
                         'status': status,
                         'closed_at': updated_inc.get('closed_at')
                     }})
                 except Exception as e:
                     logger.error(f"Failed to sync status update to MongoDB: {str(e)}")
             
-            # Local file sync fallback (if MongoDB not active - needs to update the whole file)
+            # Local file sync fallback
             else:
                 try:
                     if os.path.exists(self.local_storage):
                         with open(self.local_storage, 'r') as f:
                             all_inc = json.load(f)
                             for i, inc in enumerate(all_inc):
-                                if inc['id'] == incident_id and inc.get('owner_email') == owner_email:
+                                match = (inc['id'] == incident_id)
+                                if org_id: match = match and (inc.get('org_id') == org_id)
+                                else: match = match and (inc.get('owner_email') == owner_email)
+                                
+                                if match:
                                     all_inc[i]['status'] = status
                                     if status == 'closed':
                                         all_inc[i]['closed_at'] = updated_inc.get('closed_at')
@@ -138,9 +148,9 @@ class IncidentStorage:
             return True
         return False
 
-    def resolve_all_incidents(self, owner_email: str) -> int:
-        """Closes all currently open incidents for the owner and returns the count of resolved items."""
-        incidents = self.get_incidents(owner_email)
+    def resolve_all_incidents(self, owner_email: str, org_id: Optional[str] = None) -> int:
+        """Closes all currently open incidents for the Pool (Org) and returns count."""
+        incidents = self.get_incidents(owner_email, org_id)
         count = 0
         now = datetime.utcnow().isoformat()
         
@@ -155,7 +165,11 @@ class IncidentStorage:
             collection = self._get_collection("incidents")
             if collection is not None:
                 try:
-                    collection.update_many({'status': 'open', 'owner_email': owner_email}, {'$set': {
+                    query = {'status': 'open'}
+                    if org_id: query['org_id'] = org_id
+                    else: query['owner_email'] = owner_email
+                    
+                    collection.update_many(query, {'$set': {
                         'status': 'closed',
                         'closed_at': now
                     }})
@@ -206,114 +220,101 @@ class IncidentStorage:
             # Fallback to local file if MongoDB fails
             self._save_to_file(data)
 
-    def get_last_rca_by_name(self, alert_name: str, owner_email: str) -> Optional[str]:
-        """Retrieves the most recent RCA result for a given alert name, scoped to an owner."""
+    def get_last_rca_by_name(self, alert_name: str, owner_email: str, org_id: Optional[str] = None) -> Optional[str]:
+        """Retrieves the most recent RCA result for a given alert name, scoped to the Pool (Org)."""
         collection = self._get_collection("incidents")
         if collection is not None:
             try:
-                # Find the last resolved incident with this alert name for THIS owner
-                last = collection.find_one(
-                    {"alert_name": alert_name, "status": "closed", "owner_email": owner_email},
-                    sort=[("timestamp", -1)]
-                )
+                # Scoped to Org (Pool) if available, otherwise User
+                query = {"alert_name": alert_name, "status": "closed"}
+                if org_id: query["org_id"] = org_id
+                else: query["owner_email"] = owner_email
+                
+                last = collection.find_one(query, sort=[("timestamp", -1)])
                 if last:
                     return last.get("rca_result")
             except Exception as e:
                 logger.error(f"Failed to fetch historical RCA from MongoDB: {str(e)}")
         
-        # Fallback to local file lookup (Only if MongoDB is not configured)
-        if collection is None:
-            try:
-                if os.path.exists(self.local_storage):
-                    with open(self.local_storage, 'r') as f:
-                        incidents = json.load(f)
-                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed' and i.get('owner_email') == owner_email]
-                        if relevant:
-                            relevant.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
-                            return relevant[0].get('rca_result')
-            except Exception:
-                pass
-        return None
-
-    def get_incidents(self, owner_email: str) -> List[Dict[str, Any]]:
-        """Retrieves all incidents for a specific owner from storage."""
-        collection = self._get_collection("incidents")
-        if collection is not None:
-            try:
-                return list(collection.find({'owner_email': owner_email}, {'_id': 0}).sort("timestamp", -1))
-            except Exception as e:
-                logger.error(f"Failed to fetch from MongoDB: {str(e)}")
-        
-        # Fallback to local file filtering
+        # Fallback to local file lookup
         try:
             if os.path.exists(self.local_storage):
                 with open(self.local_storage, 'r') as f:
-                    all_inc = json.load(f)
+                    incidents = json.load(f)
+                    if org_id:
+                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed' and i.get('org_id') == org_id]
+                    else:
+                        relevant = [i for i in incidents if i.get('alert_name') == alert_name and i.get('status') == 'closed' and i.get('owner_email') == owner_email]
+                        
+                    if relevant:
+                        relevant.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
+                        return relevant[0].get('rca_result')
+        except Exception:
+            pass
+        return None
+
     def get_incidents(self, owner_email: Optional[str] = None, org_id: Optional[str] = None, status: Optional[str] = None, time_filter: str = "all") -> List[Dict[str, Any]]:
-        """Retrieves incidents filtered by organization or owner."""
+        """Retrieves incidents filtered by organization Pool or individual owner."""
         incidents = self._get_all_incidents()
         
-        # Filter by Org (Pool) if available, otherwise fallback to Email
+        # Filter by Org (Pool) if available, otherwise by User
         if org_id:
-            logger.info(f"Filtering incidents for Organization: {org_id}")
             filtered = [i for i in incidents if i.get('org_id') == org_id]
         elif owner_email:
             filtered = [i for i in incidents if i.get('owner_email') == owner_email]
         else:
             filtered = incidents
-        for inc in incidents:
+
+        # Post-filter by Status and Time
+        if status:
+            filtered = [i for i in filtered if i.get('status') == status]
+
+        if time_filter == "all":
+            return filtered
+
+        now = datetime.utcnow()
+        result = []
+        for inc in filtered:
             try:
                 ts = inc.get('timestamp')
                 if not ts: continue
+                inc_time = datetime.fromisoformat(ts).replace(tzinfo=None)
+                diff = (now - inc_time).total_seconds()
                 
-                inc_time = datetime.fromisoformat(ts)
-                if inc_time.tzinfo is not None:
-                    inc_time = inc_time.replace(tzinfo=None)
-                
-                diff = now - inc_time
-                seconds = diff.total_seconds()
-                
-                if time_filter == "hour":
-                    if seconds <= 3600: filtered.append(inc)
-                elif time_filter == "day":
-                    if seconds <= 86400: filtered.append(inc)
-                elif time_filter == "week":
-                    if seconds <= 604800: filtered.append(inc)
-                elif time_filter == "month":
-                    if seconds <= 2592000: filtered.append(inc)
-                elif time_filter == "quarter":
-                    if seconds <= 7776000: filtered.append(inc)
-                else: # all/custom
-                    filtered.append(inc)
-            except Exception:
-                continue
+                if time_filter == "hour" and diff <= 3600: result.append(inc)
+                elif time_filter == "day" and diff <= 86400: result.append(inc)
+                elif time_filter == "week" and diff <= 604800: result.append(inc)
+                elif time_filter == "month" and diff <= 2592000: result.append(inc)
+                elif time_filter == "quarter" and diff <= 7776000: result.append(inc)
+            except Exception: continue
+        return result
 
-        # Calculate Stats
+    def get_stats(self, owner_email: Optional[str] = None, org_id: Optional[str] = None, time_filter: str = "all") -> Dict[str, Any]:
+        """Calculates dashboard statistics for the organization Pool or individual."""
+        # Reuse get_incidents to fetch the base data scoped to the Pool
+        filtered = self.get_incidents(owner_email, org_id, time_filter=time_filter)
+        incidents = self.get_incidents(owner_email, org_id) # For total uptime context
+        
+        # Calculate Metrics
         total = len(filtered)
         open_count = len([i for i in filtered if i.get('status') == 'open'])
         closed_count = len([i for i in filtered if i.get('status') == 'closed'])
         critical_count = len([i for i in filtered if i.get('severity') == 'Critical'])
         
-        # Calculate Avg Confidence
+        # Confidence & Accuracy
         scores = [i.get('confidence_score', 0) for i in filtered if i.get('confidence_score') is not None]
         avg_confidence = round(sum(scores) / len(scores), 2) if scores else 0.0
-        
-        # Dynamic Stats calculation
-        # Accuracy: Average of all non-zero confidence scores (treat 0 as a failure/bad signal)
         non_zero_scores = [s for s in scores if s > 0]
         accuracy = round((sum(non_zero_scores) / len(non_zero_scores)) * 100, 1) if non_zero_scores else 0.0
         
-        # Uptime simulation: ratio of successful (non-placeholder) incidents to total
-        # If there are no incidents, we assume 100% baseline uptime
+        # Uptime simulation
         total_attempts = len(incidents)
         failures = len([i for i in incidents if "failed" in i.get('rca_result', '').lower()])
         uptime = round(((total_attempts - failures) / total_attempts) * 100, 1) if total_attempts > 0 else 99.9
         
-        # Simulated trend for sparklines remains randomized for visual variety
         import random
         def gen_points(count):
-            if count == 0: return [random.randint(0, 2) for _ in range(10)]
-            avg = max(1, count // 3)
+            avg = max(1, count // 3) if count > 0 else 1
             return [max(0, avg + random.randint(-avg, avg)) for _ in range(10)]
 
         trends = {
@@ -329,17 +330,17 @@ class IncidentStorage:
             "closed": closed_count,
             "critical": critical_count,
             "avg_confidence": avg_confidence,
-            "trend": 12 if accuracy > 85 else 0,
             "accuracy": accuracy,
-            "uptime": min(uptime, 99.9), # Cap at 99.9 for typical 'production' feel
+            "uptime": min(uptime, 99.9),
             "time_filter": time_filter,
             "status": "healthy" if uptime > 95 else "degraded",
             "severity_trends": trends
         }
 
-    def get_service_health(self, owner_email: str) -> List[Dict[str, Any]]:
-        """Aggregates health status by service."""
-        incidents = self.get_incidents(owner_email)
+
+    def get_service_health(self, owner_email: str, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Aggregates health status by service for the organization Pool."""
+        incidents = self.get_incidents(owner_email, org_id)
         services = {}
         
         for inc in incidents:

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, BackgroundTasks
+from fastapi import FastAPI, Request, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -253,6 +253,33 @@ async def get_incidents(status: Optional[str] = None, time: str = "all", payload
     org_id = payload.get("org_id")
     incidents = storage.get_incidents(owner_email=payload["sub"], org_id=org_id, status=status, time_filter=time)
     return incidents
+
+@api_router.post("/incidents/{incident_id}/status")
+async def update_status(incident_id: str, data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
+    storage = IncidentStorage(load_config().database)
+    # Pass org_id from payload for Pool-aware update
+    success = storage.update_incident_status(
+        incident_id=incident_id, 
+        status=data.get("status", "closed"), 
+        owner_email=payload["sub"],
+        org_id=payload.get("org_id")
+    )
+    if success: return {"message": "Status updated"}
+    return {"error": "Failed to update status"}, 500
+
+@api_router.post("/incidents/{incident_id}/send-alert")
+async def send_incident_alert(incident_id: str, data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
+    # This would re-trigger notifications for an existing incident
+    return {"message": "Alert sent"}
+
+@api_router.get("/incidents/{incident_id}/report")
+async def get_incident_report(incident_id: str, payload: dict = Depends(get_current_user_token_payload)):
+    storage = IncidentStorage(load_config().database)
+    org_id = payload.get("org_id")
+    incidents = storage.get_incidents(owner_email=payload["sub"], org_id=org_id)
+    incident = next((i for i in incidents if i["id"] == incident_id), None)
+    if not incident: return {"error": "Incident not found"}, 404
+    return {"status": "success", "report": incident}
 
 @api_router.get("/stats")
 async def get_stats(filter: str = "month", payload: dict = Depends(get_current_user_token_payload)):

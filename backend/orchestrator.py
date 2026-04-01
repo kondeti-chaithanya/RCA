@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, List, Optional
 from utils.notifiers import NotificationManager
 from utils.storage import IncidentStorage, UserStorage, IntegrationStorage, WebhookStorage, SecurityStorage, NotificationStorage
 
