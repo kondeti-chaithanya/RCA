@@ -11,7 +11,8 @@ import {
     ChevronRight,
     Search,
     Filter,
-    Shield
+    Shield,
+    Calendar
 } from 'lucide-react';
 import './ReportsManager.css';
 import { BACKEND_URL } from '../constants';
@@ -22,19 +23,20 @@ const ReportsManager = ({ user, initialIncidentId }) => {
     const [selectedIncident, setSelectedIncident] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
+    const [timeFilter, setTimeFilter] = useState('all');
     const [notification, setNotification] = useState(null);
 
     const isAdmin = user?.role === 'admin';
 
     useEffect(() => {
         fetchIncidents();
-    }, []);
+    }, [timeFilter]);
 
     const fetchIncidents = async () => {
         if (!user?.access_token) return;
         try {
             setLoading(true);
-            const response = await fetch(`${BACKEND_URL}/api/incidents`, {
+            const response = await fetch(`${BACKEND_URL}/api/incidents?time=${timeFilter}`, {
                 headers: { 'Authorization': `Bearer ${user.access_token}` }
             });
             const data = await response.json();
@@ -44,9 +46,6 @@ const ReportsManager = ({ user, initialIncidentId }) => {
             showNotification('Error', 'Failed to load report data', 'error');
         } finally {
             setLoading(false);
-            if (initialIncidentId) {
-                // We'll handle this in a separate useEffect to ensure incidents are populated
-            }
         }
     };
 
@@ -190,6 +189,16 @@ const ReportsManager = ({ user, initialIncidentId }) => {
                             <option value="all">All Status</option>
                             <option value="open">Open</option>
                             <option value="closed">Closed</option>
+                        </select>
+                    </div>
+                    <div className="filter-box">
+                        <Calendar size={18} />
+                        <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)}>
+                            <option value="all">All Time</option>
+                            <option value="hour">Last Hour</option>
+                            <option value="day">Last 24 Hours</option>
+                            <option value="week">Last 7 Days</option>
+                            <option value="month">Last 30 Days</option>
                         </select>
                     </div>
                 </div>

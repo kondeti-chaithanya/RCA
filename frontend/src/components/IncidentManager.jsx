@@ -239,10 +239,10 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
                             onChange={(e) => setFilters({ ...filters, time: e.target.value })}
                         >
                             <option value="all">All Time</option>
-                            <option value="day">Past 24 Hours</option>
-                            <option value="week">Past Week</option>
-                            <option value="month">Past Month</option>
-                            <option value="quarter">Past Quarter</option>
+                            <option value="hour">Last Hour</option>
+                            <option value="day">Last 24 Hours</option>
+                            <option value="week">Last 7 Days</option>
+                            <option value="month">Last 30 Days</option>
                         </select>
                     </div>
 

@@ -329,9 +329,9 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                                 onChange={(e) => setTimeFilter(e.target.value)}
                             >
                                 <option value="hour">Last Hour</option>
-                                <option value="day">Last 24h</option>
-                                <option value="week">Past Week</option>
-                                <option value="month">Past Month</option>
+                                <option value="day">Last 24 Hours</option>
+                                <option value="week">Last 7 Days</option>
+                                <option value="month">Last 30 Days</option>
                                 <option value="all">All Time</option>
                             </select>
                         </div>
