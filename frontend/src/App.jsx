@@ -9,8 +9,9 @@ import SystemSettings from './components/SystemSettings';
 import Sidebar from './components/Sidebar';
 import IncidentManager from './components/IncidentManager';
 import ReportsManager from './components/ReportsManager';
+import AdminDashboard from './components/AdminDashboard';
+import ChangePassword from './components/ChangePassword';
 import './App.css';
-
 
 import { BACKEND_URL } from './constants';
 
@@ -56,14 +57,14 @@ function App() {
         alert(data.message || data.error);
         return { error: true };
       }
-      setUser(data);
+      setUser(data.user);
       setIsAuthenticated(true);
-      localStorage.setItem('rca_user', JSON.stringify(data));
+      localStorage.setItem('rca_user', JSON.stringify(data.user));
       setView('dashboard');
       return { success: true };
     } catch (error) {
       console.error("Social Auth failed:", error);
-      alert("System connection error. Please try again later.");
+      alert("System connection error.");
       return { error: true };
     }
   };
@@ -73,7 +74,7 @@ function App() {
       return await handleSocialAuth(userData);
     }
     try {
-      const response = await fetch(`${BACKEND_URL}/signup`, {
+      const response = await fetch(`${BACKEND_URL}/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(userData)
@@ -83,13 +84,15 @@ function App() {
         alert(data.message || data.error);
         return;
       }
-      setUser(data);
+      // Signup returns {message, access_token, user}
+      const completeUser = { ...data.user, access_token: data.access_token };
+      setUser(completeUser);
       setIsAuthenticated(true);
-      localStorage.setItem('rca_user', JSON.stringify(data));
+      localStorage.setItem('rca_user', JSON.stringify(completeUser));
       setView('dashboard');
     } catch (error) {
       console.error("Signup failed:", error);
-      alert("System connection error. Please try again later.");
+      alert("System connection error.");
     }
   };
 
@@ -98,51 +101,32 @@ function App() {
       return await handleSocialAuth(loginData);
     }
     try {
-      const response = await fetch(`${BACKEND_URL}/login`, {
+      const response = await fetch(`${BACKEND_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(loginData)
       });
       const data = await response.json();
-      if (data.status === 'mfa_required') {
-        return data;
-      }
       if (data.error) {
         alert(data.message || data.error);
         return { error: true };
       }
-      setUser(data);
+
+      const completeUser = { ...data.user, access_token: data.access_token };
+      setUser(completeUser);
       setIsAuthenticated(true);
-      localStorage.setItem('rca_user', JSON.stringify(data));
-      setView('dashboard');
+      localStorage.setItem('rca_user', JSON.stringify(completeUser));
+
+      // FORCED PASSWORD RESET logic
+      if (completeUser.is_temporary_password) {
+        setView('change-password');
+      } else {
+        setView('dashboard');
+      }
       return { success: true };
     } catch (error) {
       console.error("Login failed:", error);
-      alert("System connection error. Please try again later.");
-      return { error: true };
-    }
-  };
-
-  const handleMfaLogin = async (mfaData) => {
-    try {
-      const response = await fetch(`${BACKEND_URL}/login/mfa`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mfaData)
-      });
-      const data = await response.json();
-      if (data.error) {
-        alert(data.message || data.error);
-        return { error: true };
-      }
-      setUser(data);
-      setIsAuthenticated(true);
-      localStorage.setItem('rca_user', JSON.stringify(data));
-      setView('dashboard');
-      return { success: true };
-    } catch (error) {
-      console.error("MFA Login failed:", error);
-      alert("System connection error. Please try again later.");
+      alert("System connection error.");
       return { error: true };
     }
   };
@@ -154,6 +138,16 @@ function App() {
     localStorage.setItem('rca_view', 'login');
     setView('login');
   };
+
+  const handlePasswordSuccess = (updatedUser) => {
+    setUser(updatedUser);
+    setView('dashboard');
+  };
+
+  // RBAC & INTERCEPTOR: If user is logged in but hasn't changed temp password, force it.
+  if (isAuthenticated && user?.is_temporary_password && view !== 'change-password') {
+    setView('change-password');
+  }
 
   return (
     <div className={`app-container ${view}-view`}>
@@ -168,7 +162,13 @@ function App() {
       )}
       <main className={`main-content ${isAuthenticated ? 'full-screen' : ''}`}>
         {isAuthenticated ? (
-          view === 'settings' ? (
+          view === 'change-password' ? (
+            <ChangePassword
+              user={user}
+              onSuccess={handlePasswordSuccess}
+              onLogout={handleLogout}
+            />
+          ) : view === 'settings' ? (
             <SystemSettings
               user={user}
               initialTab={settingsTab}
@@ -198,6 +198,8 @@ function App() {
                   />
                 ) : view === 'reports' ? (
                   <ReportsManager user={user} initialIncidentId={selectedRcaId} />
+                ) : view === 'admin' ? (
+                  <AdminDashboard user={user} onLogout={handleLogout} />
                 ) : (
                   <Dashboard
                     user={user}
@@ -214,7 +216,7 @@ function App() {
             <section className="hero-section">
               <div className="hero-text">
                 <h1>ROOT CAUSE ANALYZER</h1>
-                <p>Turn Alerts into Answers with AI Root Cause Analysis</p>
+                <p>Enterprise AIOps Platform</p>
               </div>
               <GeometricGraphic />
             </section>
@@ -225,11 +227,7 @@ function App() {
         ) : (
           <>
             <section className="form-section">
-              <LoginForm
-                onSignupClick={showSignup}
-                onLogin={handleLogin}
-                onMfaLogin={handleMfaLogin}
-              />
+              <LoginForm onSignupClick={showSignup} onLogin={handleLogin} />
             </section>
             <LoginHero />
           </>

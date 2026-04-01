@@ -91,6 +91,14 @@ class WebhookConfig(BaseModel):
     class Config:
         populate_by_name = True
 
+class EmailConfig(BaseModel):
+    """Configuration for SMTP email delivery."""
+    smtp_host: str = Field("smtp.gmail.com", description="SMTP server host")
+    smtp_port: int = Field(587, description="SMTP server port")
+    smtp_user: Optional[str] = Field(None, description="SMTP username")
+    smtp_pass: Optional[str] = Field(None, description="SMTP password")
+    sender_email: Optional[str] = Field(None, description="Sender email address")
+
 class DebuggerConfig(BaseModel):
     """Configuration for the multiagent debugger."""
     log_paths: List[str] = Field(default_factory=list, description="Paths to log files")
@@ -98,6 +106,7 @@ class DebuggerConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig, description="LLM configuration")
     phoenix: PhoenixConfig = Field(default_factory=PhoenixConfig, description="Phoenix monitoring configuration")
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig, description="Observability configuration")
+    email: EmailConfig = Field(default_factory=EmailConfig, description="Email delivery configuration")
     slack: SlackConfig = Field(default_factory=SlackConfig, description="Slack configuration")
     database: DatabaseConfig = Field(default_factory=DatabaseConfig, description="Database configuration")
     webhook: WebhookConfig = Field(default_factory=WebhookConfig, description="Webhook configuration")

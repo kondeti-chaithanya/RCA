@@ -37,3 +37,6 @@ google-generativeai
 pyotp==2.9.0
 qrcode[pil]==7.4.2
 firebase-admin
+python-jose[cryptography]
+passlib[bcrypt]
+bcrypt==4.0.1

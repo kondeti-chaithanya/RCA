@@ -164,9 +164,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setIsSecurityLoading(true);
         try {
             const [keysRes, settingsRes, logsRes] = await Promise.all([
-                fetch(`${BACKEND_URL}/security/keys?email=${user.email}`),
-                fetch(`${BACKEND_URL}/security/settings?email=${user.email}`),
-                fetch(`${BACKEND_URL}/security/logs?email=${user.email}`)
+                fetch(`${BACKEND_URL}/api/security/keys`, { headers: { 'Authorization': `Bearer ${user.access_token}` } }),
+                fetch(`${BACKEND_URL}/api/security/settings`, { headers: { 'Authorization': `Bearer ${user.access_token}` } }),
+                fetch(`${BACKEND_URL}/api/security/logs`, { headers: { 'Authorization': `Bearer ${user.access_token}` } })
             ]);
 
             if (keysRes.ok) setApiKeys(await keysRes.json());
@@ -189,7 +189,9 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const fetchNotificationChannels = async () => {
         try {
-            const response = await fetch(`${BACKEND_URL}/notifications/channels?email=${user.email}`);
+            const response = await fetch(`${BACKEND_URL}/api/notifications/channels`, {
+                headers: { 'Authorization': `Bearer ${user.access_token}` }
+            });
             const data = await response.json();
             setNotificationChannels(data);
         } catch (error) {
@@ -200,9 +202,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleSaveChannel = async (e) => {
         e.preventDefault();
         try {
-            const response = await fetch(`${BACKEND_URL}/notifications/channels/save`, {
+            const response = await fetch(`${BACKEND_URL}/api/notifications/channels/save`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
                     ...editingChannel,
                     type: showChannelForm,
@@ -238,9 +243,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleUpdateSettings = async (updates) => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/settings/update`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/settings/update`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
                     ...updates,
                     email: user.email
@@ -320,9 +328,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const submitGenerateKey = async () => {
         try {
-            const res = await fetch(`${BACKEND_URL}/security/keys/generate`, {
+            const res = await fetch(`${BACKEND_URL}/api/security/keys/generate`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
                     name: newKeyName,
                     email: user.email,
@@ -442,7 +453,10 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         document.body.removeChild(link);
 
         // Log the export action (optional client side, but we'll do it via backend if needed)
-        fetch(`${BACKEND_URL}/security/audit-logs/export`, { method: 'POST' })
+        fetch(`${BACKEND_URL}/api/security/audit-logs/export`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${user.access_token}` }
+        })
             .catch(err => console.error("Failed to log export action", err));
     };
 
@@ -527,9 +541,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
                         });
                     }
 
-                    const response = await fetch(`${BACKEND_URL}/integrations/connect`, {
+                    const response = await fetch(`${BACKEND_URL}/api/integrations/connect`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${user.access_token}`
+                        },
                         body: JSON.stringify({
                             tool_id: selectedTool.id,
                             config: mappedConfig,
@@ -559,9 +576,12 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setTestStatus('loading');
         setStep('testing');
         try {
-            const res = await fetch(`${BACKEND_URL}/integrations/webhook/generate`, {
+            const res = await fetch(`${BACKEND_URL}/api/integrations/webhook/generate`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
                     name: configData['Webhook Name'] || 'Inbound Webhook',
                     email: user.email

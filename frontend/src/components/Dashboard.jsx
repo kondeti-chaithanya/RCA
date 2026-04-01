@@ -51,9 +51,15 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
         try {
             setLoading(true);
             const [statsRes, incidentsRes, healthRes] = await Promise.all([
-                fetch(`${BACKEND_URL}/stats?filter=${timeFilter}&email=${user.email}&_cb=${Date.now()}`),
-                fetch(`${BACKEND_URL}/incidents?time=${timeFilter}&email=${user.email}&_cb=${Date.now()}`),
-                fetch(`${BACKEND_URL}/health/services?email=${user.email}&_cb=${Date.now()}`)
+                fetch(`${BACKEND_URL}/api/stats?filter=${timeFilter}`, {
+                    headers: { 'Authorization': `Bearer ${user.access_token}` }
+                }),
+                fetch(`${BACKEND_URL}/api/incidents?time=${timeFilter}`, {
+                    headers: { 'Authorization': `Bearer ${user.access_token}` }
+                }),
+                fetch(`${BACKEND_URL}/api/health/services`, {
+                    headers: { 'Authorization': `Bearer ${user.access_token}` }
+                })
             ]);
 
             const statsData = await statsRes.json();
@@ -72,13 +78,15 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
 
     const handleResolve = async (id) => {
         try {
-            const res = await fetch(`${BACKEND_URL}/incidents/${id}/status`, {
+            const res = await fetch(`${BACKEND_URL}/api/incidents/${id}/status`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
                     status: 'closed',
-                    user: `${user.firstName} ${user.lastName}`,
-                    email: user.email
+                    user: `${user.firstName} ${user.lastName}`
                 })
             });
             if (res.ok) {
@@ -96,12 +104,14 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
         if (!window.confirm("Are you sure you want to resolve all active alerts? This action cannot be undone.")) return;
 
         try {
-            const res = await fetch(`${BACKEND_URL}/incidents/resolve-all`, {
+            const res = await fetch(`${BACKEND_URL}/api/incidents/resolve-all`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({
-                    user: `${user.firstName} ${user.lastName}`,
-                    email: user.email
+                    user: `${user.firstName} ${user.lastName}`
                 })
             });
             const data = await res.json();

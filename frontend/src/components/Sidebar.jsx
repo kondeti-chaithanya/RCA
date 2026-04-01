@@ -5,7 +5,8 @@ import {
     FileText,
     Settings,
     Bell,
-    LogOut
+    LogOut,
+    Shield
 } from 'lucide-react';
 
 const Sidebar = ({ user, activeView, settingsTab, onViewChange, onLogout }) => {
@@ -40,6 +41,15 @@ const Sidebar = ({ user, activeView, settingsTab, onViewChange, onLogout }) => {
                     <FileText size={20} />
                     <span>Reports Panel</span>
                 </button>
+                {isAdmin && (
+                    <button
+                        className={`nav-item ${activeView === 'admin' ? 'active' : ''}`}
+                        onClick={() => onViewChange('admin')}
+                    >
+                        <Shield size={20} />
+                        <span>Organization Pool</span>
+                    </button>
+                )}
             </nav>
 
             <div className="sidebar-footer">

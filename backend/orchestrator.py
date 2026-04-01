@@ -35,9 +35,9 @@ class InvestigationOrchestrator:
         self.security = SecurityStorage(db_url)
         self.notifications = NotificationStorage(db_url)
 
-    def _apply_integrations_to_config(self, owner_email: str):
-        """Map connected tool credentials to DebuggerConfig fields for a specific owner."""
-        saved = self.integrations.get_integrations(owner_email)
+    def _apply_integrations_to_config(self, owner_email: str, org_id: Optional[str] = None):
+        """Map connected tool credentials to DebuggerConfig fields for an organization Pool."""
+        saved = self.integrations.get_integrations(owner_email, org_id)
         
         # Mapping frontend tool IDs to Backend Config fields
         if 'aws' in saved:
@@ -72,9 +72,9 @@ class InvestigationOrchestrator:
             self.config.custom_api.api_key = cfg.get('apiKey')
             self.config.custom_api.auth_prefix = cfg.get('authPrefix', 'Bearer')
 
-    def get_crew(self, owner_email: str):
-        """Always apply fresh integrations for the owner before returning/creating the crew."""
-        self._apply_integrations_to_config(owner_email)
+    def get_crew(self, owner_email: str, org_id: Optional[str] = None):
+        """Always apply fresh integrations for the Org Pool before returning/creating the crew."""
+        self._apply_integrations_to_config(owner_email, org_id)
         # Re-initialize crew to pick up latest config changes from UI/Env
         try:
             from crew import DebuggerCrew
@@ -83,15 +83,15 @@ class InvestigationOrchestrator:
             logger.error(f"Failed to initialize DebuggerCrew: {str(e)}")
             raise e
         
-    async def investigate(self, alert_data: Dict[str, Any], owner_email: str = "system"):
+    async def investigate(self, alert_data: Dict[str, Any], owner_email: str = "system", org_id: Optional[str] = None):
         """
-        Main orchestration loop for a single alert, scoped to an owner.
+        Main orchestration loop for a single alert, scoped to an organization Pool.
         """
         alert_name = alert_data.get('labels', {}).get('alertname', 'Unknown Alert')
         service = alert_data.get('labels', {}).get('service', 'unknown-service')
         description = alert_data.get('annotations', {}).get('description', 'No description provided')
         
-        logger.info(f"Starting investigation for: {alert_name} in {service}")
+        logger.info(f"Starting investigation for: {alert_name} in {service} | Org: {org_id}")
         
         # Special handling for Integration Wizard test alerts
         if alert_name == "ConnectionTest":
@@ -100,14 +100,15 @@ class InvestigationOrchestrator:
                 service=service,
                 payload=alert_data,
                 result="Verification Successful: Webhook endpoint is correctly receiving and processing signals.",
-                owner_email=owner_email
+                owner_email=owner_email,
+                org_id=org_id
             )
             logger.info(f"Test alert verified. Incident ID: {incident_id}")
             return incident_id
 
         # 1. Convert alert data to a structured question for the crew
-        # Search for historical knowledge (Previous RCA for the same issue)
-        historical_rca = self.storage.get_last_rca_by_name(alert_name, owner_email)
+        # Search for historical knowledge (scoped to Pool)
+        historical_rca = self.storage.get_last_rca_by_name(alert_name, owner_email, org_id)
         
         question = f"Alert: {alert_name}. Service: {service}. Description: {description}. Please investigate the root cause."
         
@@ -118,22 +119,25 @@ class InvestigationOrchestrator:
 
         try:
             # 2. Run the Multi-Agent Crew
-            loop = asyncio.get_event_loop()
             # If crew initialization fails, this will throw
-            crew_instance = self.get_crew(owner_email) 
+            crew_instance = self.get_crew(owner_email, org_id) 
+            # Crew.kickoff() or crew.debug() depending on implementation
+            # Assuming 'debug' for this specific flow
+            loop = asyncio.get_event_loop()
             result_str = await loop.run_in_executor(None, crew_instance.debug, question)
             
-            # 3. Store Incident
+            # 3. Store Incident with Org context
             incident_id = self.storage.save_incident(
                 alert_name=alert_name,
                 service=service,
                 payload=alert_data,
                 result=result_str,
-                owner_email=owner_email
+                owner_email=owner_email,
+                org_id=org_id
             )
             
-            # 4. Notify all active channels
-            active_channels = self.notifications.get_channels(owner_email)
+            # 4. Notify all active channels (Scoped to Org)
+            active_channels = self.notifications.get_channels(owner_email) # Org-aware in storage
             nm = NotificationManager(active_channels)
             nm.broadcast(
                 alert_name=alert_name,
@@ -147,17 +151,13 @@ class InvestigationOrchestrator:
             
         except Exception as e:
             logger.error(f"Failed investigation for {alert_name}: {str(e)}", exc_info=True)
-            # Store a placeholder incident even on failure so the user sees something
+            # Store a placeholder incident even on failure so the team sees the alert entry
             incident_id = self.storage.save_incident(
                 alert_name=alert_name,
                 service=service,
                 payload=alert_data,
-                result=f"Investigation failed: {str(e)}. Please check system logs.",
-                owner_email=owner_email
+                result=f"Investigation failed: {str(e)}. Please check system logs for depth.",
+                owner_email=owner_email,
+                org_id=org_id
             )
-            channels = self.notifications.get_channels(owner_email)
-            if channels:
-                nm = NotificationManager(channels)
-                nm.broadcast(alert_name, service, f"Investigation failed: {str(e)}", incident_id)
             return incident_id
-

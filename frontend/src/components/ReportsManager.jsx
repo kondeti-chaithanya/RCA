@@ -33,7 +33,9 @@ const ReportsManager = ({ user, initialIncidentId }) => {
     const fetchIncidents = async () => {
         try {
             setLoading(true);
-            const response = await fetch(`${BACKEND_URL}/incidents`);
+            const response = await fetch(`${BACKEND_URL}/api/incidents`, {
+                headers: { 'Authorization': `Bearer ${user.access_token}` }
+            });
             const data = await response.json();
             setIncidents(data);
         } catch (error) {
@@ -59,9 +61,12 @@ const ReportsManager = ({ user, initialIncidentId }) => {
     const handleSendAlert = async (e, incidentId) => {
         e.stopPropagation();
         try {
-            const response = await fetch(`${BACKEND_URL}/incidents/${incidentId}/send-alert`, {
+            const response = await fetch(`${BACKEND_URL}/api/incidents/${incidentId}/send-alert`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({ user: `${user.firstName} ${user.lastName}` })
             });
             const data = await response.json();
@@ -77,7 +82,9 @@ const ReportsManager = ({ user, initialIncidentId }) => {
 
     const handleDownloadReport = async (incidentId) => {
         try {
-            const response = await fetch(`${BACKEND_URL}/incidents/${incidentId}/report`);
+            const response = await fetch(`${BACKEND_URL}/api/incidents/${incidentId}/report`, {
+                headers: { 'Authorization': `Bearer ${user.access_token}` }
+            });
             const data = await response.json();
             if (data.status === 'success') {
                 const doc = new jsPDF();

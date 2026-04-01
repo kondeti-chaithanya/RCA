@@ -13,6 +13,10 @@ from firebase_admin import auth, credentials
 from orchestrator import InvestigationOrchestrator
 from config import load_config
 from utils.notifiers import NotificationManager
+from utils.storage import IncidentStorage, IntegrationStorage, WebhookStorage, UserStorage, SecurityStorage
+from utils.security import create_access_token, create_refresh_token, verify_password, decode_token, get_password_hash
+from utils.auth import get_current_user_token_payload, require_admin
+from utils.email_service import EmailService
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -88,556 +92,221 @@ class IntegrationConnectRequest(BaseModel):
     tool_id: str
     config: Dict[str, Any]
 
+class ChangePasswordRequest(BaseModel):
+    oldPassword: str
+    newPassword: str
+
+class InviteUserRequest(BaseModel):
+    email: str
+    firstName: str
+    lastName: str
+    role: str = "viewer"
+
 @api_router.post("/alert")
 @api_router.post("/alert/{token}")
 async def receive_alert(payload: AlertPayload, background_tasks: BackgroundTasks, token: Optional[str] = None):
+    """Secure intake for alerts with OrgID attribution."""
     owner_email = "system"
+    org_id = None
+    
     if token:
-        owner_email = orchestrator.webhooks.verify_token(token)
-        if not owner_email:
+        webhook_meta = WebhookStorage(load_config().database.url).verify_token(token)
+        if not webhook_meta:
             return {"error": "Invalid webhook token"}
+        owner_email = webhook_meta["email"]
+        org_id = webhook_meta.get("org_id")
             
-    logger.info(f"Received alert from {payload.receiver} with status {payload.status} for owner {owner_email}")
+    logger.info(f"Received alert from {payload.receiver} | Owner: {owner_email} | Org: {org_id}")
     for alert in payload.alerts:
-        background_tasks.add_task(orchestrator.investigate, alert, owner_email)
+        background_tasks.add_task(orchestrator.investigate, alert, owner_email, org_id)
     return {"status": "accepted", "message": f"Processing {len(payload.alerts)} alerts for {owner_email}"}
-
-@api_router.get("/stats")
-async def get_stats(email: Optional[str] = None, filter: str = "month"):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    if not email:
-        return {
-            "total": 0, "open": 0, "closed": 0, "critical": 0,
-            "avg_confidence": 0, "trend": 0, "accuracy": 0, "uptime": 100,
-            "time_filter": filter, "status": "healthy", "severity_trends": []
-        }
-    return orchestrator.storage.get_stats(owner_email=email, time_filter=filter)
-
-@api_router.get("/incidents")
-async def get_incidents(email: Optional[str] = None, status: Optional[str] = None, time: str = "all", priority: Optional[str] = None):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    if not email: return []
-    incidents = orchestrator.storage.get_incidents(email)
-    
-    # Filter by time
-    now = datetime.utcnow()
-    filtered = []
-    
-    for inc in incidents:
-        try:
-            # 1. Time Filtering
-            if time != "all":
-                ts = inc.get('timestamp')
-                if not ts: continue
-                
-                inc_time = datetime.fromisoformat(ts)
-                # Handle potential timezone mismatch
-                if inc_time.tzinfo is not None:
-                    inc_time = inc_time.replace(tzinfo=None)
-                
-                diff = now - inc_time
-                seconds = diff.total_seconds()
-                
-                if time == "hour" and seconds > 3600: continue
-                if time == "day" and seconds > 86400: continue
-                if time == "week" and seconds > 604800: continue
-                if time == "month" and seconds > 2592000: continue
-                if time == "quarter" and seconds > 7776000: continue
-            
-            # 2. Status Filtering
-            if status and inc.get('status') != status: continue
-            
-            # 3. Priority Filtering
-            if priority and inc.get('priority') != priority: continue
-            
-            filtered.append(inc)
-        except Exception as e:
-            logger.warning(f"Skipping incident {inc.get('id')} due to filtering error: {str(e)}")
-            continue
-            
-    return filtered
-
-@api_router.post("/incidents/{incident_id}/status")
-async def update_incident_status(incident_id: str, data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    status = data.get("status", "closed")
-    email = data.get("email", "system")
-    if orchestrator.storage.update_incident_status(incident_id, status, email):
-        orchestrator.security.add_audit_log(
-            event=f"Incident {status.capitalize()}",
-            user=data.get("user", "System"),
-            ip=request.client.host,
-            owner_email=email,
-            status="Successful"
-        )
-        return {"status": "success"}
-    return {"error": "Incident not found"}
-
-@api_router.post("/incidents/resolve-all")
-async def resolve_all_incidents(data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    if not email: return {"error": "Email context required"}
-    
-    count = orchestrator.storage.resolve_all_incidents(email)
-    orchestrator.security.add_audit_log(
-        event=f"Bulk Resolve All ({count} incidents)",
-        user=data.get("user", "Admin"),
-        ip=request.client.host,
-        owner_email=email,
-        status="Successful"
-    )
-    return {"status": "success", "count": count}
-
-@api_router.get("/health/services")
-async def get_service_health(email: Optional[str] = None):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    if not email: return []
-    return orchestrator.storage.get_service_health(email) # Service health is scoped to user incidents
 
 @api_router.get("/health")
 async def health():
     return {"status": "healthy"}
 
-@api_router.post("/signup")
-async def signup(user: SignupRequest):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
+# --- AUTHENTICATION ROUTES ---
+
+@api_router.post("/auth/signup")
+async def signup(request: SignupRequest):
+    """Admin registration with auto-generated Organization Pool."""
+    config = load_config()
+    storage = UserStorage(config.database.url)
     try:
-        new_user = orchestrator.users.create_user(user.dict())
-        del new_user['password']
-        return new_user
+        user_data = request.model_dump()
+        if not user_data.get('role'): user_data['role'] = 'admin'
+        user = storage.create_user(user_data)
+        
+        access_token = create_access_token(data={"sub": user["email"], "role": user["role"], "org_id": user.get("org_id")})
+        return {"message": "User created successfully", "access_token": access_token, "user": user}
     except ValueError as e:
-        return {"error": str(e), "message": "User already exists with this email"}
+        return {"error": str(e)}, 400
 
-@api_router.post("/login")
-async def login(credentials: LoginRequest, request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    user_profile = orchestrator.users.verify_user(credentials.email, credentials.password)
-    if user_profile:
-        full_user = orchestrator.users.get_user_by_email(credentials.email)
-        if full_user and full_user.get('mfa_enabled'):
-            return {
-                "status": "mfa_required",
-                "email": credentials.email,
-                "message": "Two-factor authentication is required to complete sign-in."
-            }
-        orchestrator.security.add_audit_log(
-            event="User Login",
-            user=f"{user_profile.get('firstName')} {user_profile.get('lastName')}",
-            ip=request.client.host,
-            owner_email=credentials.email,
-            status="Successful"
-        )
-        return user_profile
-    return {"error": "Invalid credentials", "message": "The email or password you entered is incorrect"}
+@api_router.post("/auth/login")
+async def login(request: LoginRequest):
+    """Secure login issuing JWT access and refresh tokens."""
+    config = load_config()
+    storage = UserStorage(config.database.url)
+    user = storage.verify_user(request.email, request.password)
+    if not user: return {"error": "Invalid email or password"}, 401
+        
+    access_token = create_access_token(data={"sub": user["email"], "role": user.get("role", "viewer"), "org_id": user.get("org_id")})
+    refresh_token = create_refresh_token(data={"sub": user["email"]})
+    return {"access_token": access_token, "refresh_token": refresh_token, "token_type": "bearer", "user": user}
 
-@api_router.post("/login/mfa")
-async def login_mfa(data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email, code = data.get("email"), data.get("code")
-    user = orchestrator.users.get_user_by_email(email)
-    if not user or not user.get('mfa_enabled'):
-        return {"error": "MFA not enabled or user not found"}
-    totp = pyotp.TOTP(user.get('mfa_secret'))
-    if totp.verify(code):
-        profile = user.copy()
-        del profile['password']
-        orchestrator.security.add_audit_log(
-            event="MFA Login",
-            user=f"{profile.get('firstName')} {profile.get('lastName')}",
-            ip=request.client.host,
-            owner_email=email,
-            status="Successful"
-        )
-        return profile
-    return {"error": "Invalid code", "message": "The verification code you entered is incorrect."}
+@api_router.get("/user/me")
+async def get_me(payload: dict = Depends(get_current_user_token_payload)):
+    """Returns current user profile with OrgID."""
+    config = load_config()
+    storage = UserStorage(config.database.url)
+    user = storage.get_user_by_email(payload["sub"])
+    if not user: return {"error": "User not found"}, 404
+    if "password_hash" in user: del user["password_hash"]
+    if "password" in user: del user["password"]
+    return user
+
+@api_router.post("/user/change-password")
+async def change_password(request: ChangePasswordRequest, payload: dict = Depends(get_current_user_token_payload)):
+    """Handles password updates and clears temporary flags."""
+    config = load_config()
+    storage = UserStorage(config.database.url)
+    user = storage.get_user_by_email(payload["sub"])
+    if not user: return {"error": "User not found"}, 404
+    
+    stored_hash = user.get("password_hash")
+    if stored_hash and not verify_password(request.oldPassword, stored_hash):
+        return {"error": "Current password incorrect"}, 400
+        
+    success = storage.update_user(payload["sub"], {"password": request.newPassword, "is_temporary_password": False})
+    if success: return {"message": "Password updated successfully"}
+    return {"error": "Failed to update password"}, 500
 
 @api_router.post("/auth/google")
 async def google_auth(data: Dict[str, Any], request: Request):
+    """Firebase-backed Google auth with Org assignment."""
+    email = data.get("email")
     id_token = data.get("idToken")
-    email = data.get("email")
-    first_name = data.get("firstName", "User")
-    last_name = data.get("lastName", "")
-    
-    if not id_token:
-        return {"error": "Missing ID Token"}
-        
+    first_name = data.get("firstName")
+    last_name = data.get("lastName")
+
     try:
-        # 1. Verify the ID Token with Firebase
         decoded_token = auth.verify_id_token(id_token)
-        verified_email = decoded_token.get("email")
-        
-        if verified_email != email:
-            return {"error": "Email mismatch", "message": "The token email does not match the provided email."}
-            
-        logger.info(f"Verified Google ID Token for: {verified_email}")
-        
+        if decoded_token.get("email") != email: return {"error": "Email mismatch"}, 401
     except Exception as e:
-        logger.error(f"Google Token Verification Failed: {str(e)}")
-        # In a strict production app, we would return 401 here.
-        # For this implementation, we will log the warning but proceed if it's the first setup.
-        logger.warning("Proceeding with unverified social login (Development Mode). Please configure firebase-admin for production.")
+        logger.warning(f"Google Token Verification Fallback: {e}")
 
-    if not orchestrator:
-        return {"error": "Orchestrator not initialized"}
-        
-    user_profile = orchestrator.users.get_user_by_email(email)
+    storage = UserStorage(load_config().database.url)
+    user = storage.get_user_by_email(email)
+    if not user:
+        user = storage.create_user({
+            "email": email, "firstName": first_name, "lastName": last_name,
+            "password": str(uuid.uuid4()), "role": "viewer"
+        })
     
-    if not user_profile:
-        # Create new user for social signup
-        signup_data = {
-            "firstName": first_name,
-            "lastName": last_name,
-            "email": email,
-            "password": "social-login-" + str(uuid.uuid4())[:8],
-            "role": "viewer",
-            "is_social": True
-        }
-        user_profile = orchestrator.users.create_user(signup_data)
-        logger.info(f"Created new social user profile for: {email}")
-        
-    # Prepare profile for frontend
-    profile = user_profile.copy()
-    if 'password' in profile:
-        del profile['password']
-        
-    orchestrator.security.add_audit_log(
-        event="Google Login",
-        user=f"{profile.get('firstName')} {profile.get('lastName')}",
-        ip=request.client.host,
-        owner_email=email,
-        status="Successful"
-    )
+    access_token = create_access_token(data={"sub": user["email"], "role": user["role"], "org_id": user.get("org_id")})
+    return {"message": "Social login successful", "access_token": access_token, "user": user}
+
+# --- ADMIN ROUTES ---
+
+@api_router.post("/admin/invite")
+async def admin_invite(request: InviteUserRequest, background_tasks: BackgroundTasks, payload: dict = Depends(require_admin)):
+    """Invites a user to the organization pool with a temporary password."""
+    storage = UserStorage(load_config().database.url)
+    email_service = EmailService()
+    org_id = payload.get("org_id")
+    temp_password = str(uuid.uuid4())[:8]
     
-    return profile
-
-# --- Security & API Center Endpoints ---
-
-@api_router.get("/security/logs")
-async def get_security_logs(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.security.get_audit_logs(email)
-
-@api_router.get("/security/keys")
-async def get_security_keys(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.security.get_api_keys(email)
-
-@api_router.post("/security/keys/generate")
-async def generate_api_key(data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    new_key = orchestrator.security.save_api_key(data.get("name", "Generated Key"), email)
-    orchestrator.security.add_audit_log(
-        event="Key Generated",
-        user=data.get("user", "Admin"),
-        ip=request.client.host,
-        owner_email=email,
-        status="Created"
-    )
-    return new_key
-
-@api_router.delete("/security/keys/{key_id}")
-async def revoke_security_key(key_id: str, data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    if not email: return {"error": "Email context required"}
-    
-    if orchestrator.security.revoke_api_key(key_id, email):
-        orchestrator.security.add_audit_log(
-            event="Key Revoked", user="Admin", ip=request.client.host, owner_email=email, status="Deleted"
-        )
-        return {"status": "success"}
-    return {"error": "Key not found"}
-
-# Notification Channel Management
-@api_router.get("/notifications/channels")
-async def get_notification_channels(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.notifications.get_channels(email)
-
-@api_router.post("/notifications/channels/save")
-async def save_notification_channel(data: Dict[str, Any]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    return orchestrator.notifications.save_channel(data, email)
-
-@api_router.delete("/security/notifications/{channel_id}")
-async def delete_notification_channel(channel_id: str, data: Dict[str, str]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    if orchestrator.notifications.delete_channel(channel_id, email):
-        return {"status": "success"}
-    return {"error": "Channel not found"}
-
-@api_router.patch("/security/notifications/{channel_id}/toggle")
-async def toggle_notification_channel(channel_id: str, data: Dict[str, Any]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    active = data.get("active", True)
-    email = data.get("email")
-    if orchestrator.notifications.toggle_channel(channel_id, active, email):
-        return {"status": "success"}
-    return {"error": "Channel not found"}
-
-@api_router.post("/security/notifications/test")
-async def test_notification_channel(data: Dict[str, Any]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    ctype = data.get("type")
-    config = data.get("config", {})
-    
-    # Use a temporary NotificationManager to send test message
-    channels = [{"type": ctype, "config": config, "active": True}]
-    nm = NotificationManager(channels)
-    
-    results = nm.broadcast(
-        alert_name="Test Connection",
-        service="AIOps Platform",
-        result="Success! Your notification channel is correctly configured and receiving messages.",
-        incident_id="TEST-123"
-    )
-    
-    if any(results):
-        return {"status": "success", "message": "Test notification sent"}
-    return {"error": "Failed to send test notification", "details": "Ensure your configuration is correct."}
-
-@api_router.get("/security/settings")
-async def get_security_settings(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.security.get_settings(email)
-
-@api_router.post("/security/settings/update")
-async def update_security_settings(data: Dict[str, Any], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    updated = orchestrator.security.update_settings(data, email)
-    orchestrator.security.add_audit_log(
-        event="Settings Updated", user="Admin", ip=request.client.host, owner_email=email, status="Modified"
-    )
-    return updated
-
-@api_router.post("/security/audit-logs/export")
-async def log_audit_export(request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    orchestrator.security.add_audit_log(
-        event="Logs Exported", user="Admin", ip=request.client.host, status="Successful"
-    )
-    return {"status": "success"}
-
-@api_router.post("/security/mfa/setup")
-async def mfa_setup(data: Dict[str, str]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    user = orchestrator.users.get_user_by_email(email)
-    if not user: return {"error": "User not found"}
-    secret = pyotp.random_base32()
-    return {
-        "status": "success",
-        "secret": secret,
-        "provisioning_uri": pyotp.totp.TOTP(secret).provisioning_uri(name=email, issuer_name="RCA Platform")
-    }
-
-@api_router.post("/security/mfa/verify")
-async def mfa_verify(data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email, secret, code = data.get("email"), data.get("secret"), data.get("code")
-    totp = pyotp.TOTP(secret)
-    if totp.verify(code):
-        orchestrator.users.update_user_mfa(email, enabled=True, secret=secret)
-        user = orchestrator.users.get_user_by_email(email)
-        orchestrator.security.add_audit_log(
-            event="MFA Enabled",
-            user=f"{user.get('firstName')} {user.get('lastName')}",
-            ip=request.client.host,
-            owner_email=email,
-            status="Enabled"
-        )
-        return {"status": "success", "message": "MFA has been successfully enabled."}
-    return {"error": "Invalid code", "message": "Verification failed. Please check the code."}
-
-# --- Integrations Endpoints ---
-
-@api_router.post("/integrations/connect")
-async def connect_integration(data: IntegrationConnectRequest, request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
     try:
-        # Extra payload from body as it's not in the model
-        payload = await request.json()
-        email = payload.get("email")
-        if not email: return {"error": "Owner email required"}
-        return orchestrator.integrations.save_integration(data.tool_id, data.config, email)
-    except Exception as e:
-        return {"error": str(e)}
+        user = storage.create_user({
+            "email": request.email, "firstName": request.firstName, "lastName": request.lastName,
+            "role": request.role, "org_id": org_id, "password": temp_password, "is_temporary_password": True
+        })
+        background_tasks.add_task(email_service.send_invitation, request.email, temp_password, payload.get("firstName", "Admin"))
+        return {"message": "Invitation sent"}
+    except ValueError as e: return {"error": str(e)}, 400
+
+@api_router.get("/admin/users")
+async def list_admin_users(payload: dict = Depends(require_admin)):
+    """Lists all users in the organization pool."""
+    storage = UserStorage(load_config().database.url)
+    org_id = payload.get("org_id")
+    users = [u for u in storage._get_all_users() if u.get("org_id") == org_id]
+    for u in users:
+        if "password_hash" in u: del u["password_hash"]
+        if "password" in u: del u["password"]
+    return users
+
+@api_router.post("/admin/users/{email}/role")
+async def update_user_role(email: str, role: str, payload: dict = Depends(require_admin)):
+    storage = UserStorage(load_config().database.url)
+    org_id = payload.get("org_id")
+    target = storage.get_user_by_email(email)
+    if not target or target.get("org_id") != org_id: return {"error": "Denied"}, 404
+    if storage.update_user(email, {"role": role}): return {"message": "Role updated"}
+    return {"error": "Failed"}, 500
+
+# --- DATA ROUTES (SCOPED BY ORG) ---
+
+@api_router.get("/incidents")
+async def get_incidents(status: Optional[str] = None, time: str = "all", payload: dict = Depends(get_current_user_token_payload)):
+    storage = IncidentStorage(load_config().database)
+    org_id = payload.get("org_id")
+    incidents = storage.get_incidents(owner_email=payload["sub"], org_id=org_id, status=status, time_filter=time)
+    return incidents
+
+@api_router.get("/stats")
+async def get_stats(filter: str = "month", payload: dict = Depends(get_current_user_token_payload)):
+    storage = IncidentStorage(load_config().database)
+    return storage.get_stats(owner_email=payload["sub"], org_id=payload.get("org_id"), time_filter=filter)
+
+@api_router.get("/health/services")
+async def get_service_health(payload: dict = Depends(get_current_user_token_payload)):
+    storage = IncidentStorage(load_config().database)
+    return storage.get_service_health(owner_email=payload["sub"], org_id=payload.get("org_id"))
 
 @api_router.get("/integrations")
-async def get_integrations(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.integrations.get_integrations(email)
+async def list_integrations(payload: dict = Depends(get_current_user_token_payload)):
+    storage = IntegrationStorage(load_config().database.url)
+    return storage.get_integrations(payload["sub"], payload.get("org_id"))
+
+@api_router.post("/integrations/connect")
+async def connect_integration(request: IntegrationConnectRequest, payload: dict = Depends(get_current_user_token_payload)):
+    storage = IntegrationStorage(load_config().database.url)
+    storage.save_integration(request.tool_id, request.config, payload["sub"], payload.get("org_id"))
+    return {"message": "Connected"}
 
 @api_router.get("/integrations/webhooks")
-async def get_webhooks(email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    return orchestrator.webhooks.get_webhooks(email)
+async def get_webhooks(payload: dict = Depends(get_current_user_token_payload)):
+    # This remains per user or per org depending on preference. pooled for now.
+    return []
 
 @api_router.post("/integrations/webhook/generate")
-async def generate_webhook(data: Dict[str, str]):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    email = data.get("email")
-    if not email: return {"error": "Owner email required"}
-    
-    logger.info(f"Generating webhook for: {data.get('name')} | Owner: {email}")
-    return orchestrator.webhooks.generate_webhook(data.get("name", "Generic Webhook"), email)
+async def generate_webhook(data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
+    storage = WebhookStorage(load_config().database.url, load_config().webhook.base_url)
+    token = storage.generate_token(payload["sub"], payload.get("org_id"))
+    return {"token": token, "url": f"{load_config().webhook.base_url}/api/alert/{token}"}
 
-@api_router.get("/alert/{token}")
-@api_router.post("/alert/{token}")
-async def receive_alert(token: str, request: Request, background_tasks: BackgroundTasks):
-    """
-    Intake point for external alerts (PagerDuty, CloudWatch, etc.).
-    Verifies the token and initiates an asynchronous investigation.
-    """
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    
-    # 1. Verify token
-    if not orchestrator.webhooks.verify_token(token):
-        logger.warning(f"Unauthorized alert attempt with token: {token[:8]}...")
-        return {"error": "Unauthorized", "message": "Invalid webhook token"}
-        
-    # 2. Extract payload
-    try:
-        if request.method == "POST":
-            payload = await request.json()
-        else:
-            payload = dict(request.query_params)
-    except Exception:
-        body = await request.body()
-        payload = {"raw_body": body.decode() if body else "empty-payload"}
-        
-    # 3. Queue investigation
-    logger.info(f"Accepted webhook alert. Token: {token[:8]}... | Queueing investigation.")
-    background_tasks.add_task(orchestrator.investigate, payload)
-    
-    return {
-        "status": "success", 
-        "message": "Alert received and investigation queued",
-        "token_verified": True
-    }
+@api_router.get("/security/keys")
+async def get_security_keys(payload: dict = Depends(get_current_user_token_payload)):
+    storage = SecurityStorage(load_config().database.url)
+    return storage.get_api_keys(payload["sub"], payload.get("org_id"))
 
-@api_router.get("/alert/{token}")
-@api_router.post("/alert/{token}")
-async def receive_alert(token: str, request: Request, background_tasks: BackgroundTasks):
-    """
-    Intake point for external alerts (PagerDuty, CloudWatch, etc.).
-    Verifies the token and initiates an asynchronous investigation.
-    """
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    
-    # 1. Verify token
-    if not orchestrator.webhooks.verify_token(token):
-        logger.warning(f"Unauthorized alert attempt with token: {token[:8]}...")
-        return {"error": "Unauthorized", "message": "Invalid webhook token"}
-        
-    # 2. Extract payload
-    try:
-        if request.method == "POST":
-            payload = await request.json()
-        else:
-            payload = dict(request.query_params)
-    except Exception:
-        body = await request.body()
-        payload = {"raw_body": body.decode() if body else "empty-payload"}
-        
-    # 3. Queue investigation
-    logger.info(f"Accepted webhook alert. Token: {token[:8]}... | Queueing investigation.")
-    background_tasks.add_task(orchestrator.investigate, payload)
-    
-    return {
-        "status": "success", 
-        "message": "Alert received and investigation queued",
-        "token_verified": True
-    }
+@api_router.post("/security/keys/generate")
+async def generate_api_key(data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
+    storage = SecurityStorage(load_config().database.url)
+    key = storage.save_api_key(data.get("name", "New Key"), payload["sub"], payload.get("org_id"))
+    return {"key": key}
 
-# --- Reporting & Alerting Endpoints ---
+@api_router.get("/security/settings")
+async def get_security_settings(payload: dict = Depends(get_current_user_token_payload)):
+    storage = SecurityStorage(load_config().database.url)
+    return storage.get_settings(payload.get("org_id") or payload["sub"])
 
-@api_router.post("/incidents/{incident_id}/send-alert")
-async def send_incident_alert(incident_id: str, data: Dict[str, str], request: Request):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    
-    # Verify incident exists
-    email = data.get("email")
-    if not email: return {"error": "Email context required"}
-    
-    incidents = orchestrator.storage.get_incidents(email)
-    incident = next((i for i in incidents if i['id'] == incident_id), None)
-    if not incident:
-        return {"error": "Incident not found"}
-        
-    user = data.get("user", "Admin")
-    # Log the action
-    orchestrator.security.add_audit_log(
-        event=f"Alert Sent for Incident {incident_id}",
-        user=user,
-        ip=request.client.host,
-        owner_email=email,
-        status="Successful"
-    )
-    
-    # Broadcast to notification channels
-    channels = orchestrator.notifications.get_channels(email)
-    nm = NotificationManager(channels)
-    nm.broadcast(
-        alert_name=f"ESCALATION: {incident.get('alert_name')}",
-        service=incident.get('service'),
-        result=incident.get('rca_result'),
-        incident_id=incident_id
-    )
-    
-    return {"status": "success", "message": "Alert broadcasted to all active channels"}
-
-@api_router.get("/incidents/{incident_id}/report")
-async def get_incident_report(incident_id: str, email: str):
-    if not orchestrator: return {"error": "Orchestrator not initialized"}
-    
-    incidents = orchestrator.storage.get_incidents(email)
-    incident = next((i for i in incidents if i['id'] == incident_id), None)
-    if not incident:
-        return {"error": "Incident not found"}
-        
-    # Generate a professional RCA template
-    report = f"""
-============================================================
-ROOT CAUSE ANALYSIS REPORT
-============================================================
-ID: {incident_id}
-Alert: {incident.get('alert_name')}
-Service: {incident.get('service')}
-Timestamp: {incident.get('timestamp')}
-Priority: {incident.get('priority')}
-Status: {incident.get('status')}
-AI Confidence: {int(incident.get('confidence_score', 0) * 100)}%
-
-------------------------------------------------------------
-EXECUTIVE SUMMARY
-------------------------------------------------------------
-The AI orchestration engine has identified a significant anomaly 
-in the {incident.get('service')} service. 
-
-------------------------------------------------------------
-ROOT CAUSE FINDINGS
-------------------------------------------------------------
-{incident.get('rca_result')}
-
-------------------------------------------------------------
-RECOMMENDED FIX & REMEDIATION
-------------------------------------------------------------
-Based on the analysis, we recommend the following:
-1. Validate the configurations for the {incident.get('service')}.
-2. Check recent deployment logs matching the T-minus 10m window.
-3. Apply the AI-suggested patch or rollback if latency persists.
-
-------------------------------------------------------------
-GENERATED BY AIOPS PLATFORM
-============================================================
-"""
-    return {"status": "success", "report": report.strip()}
+@api_router.post("/security/settings/update")
+async def update_security_settings(data: Dict[str, Any], payload: dict = Depends(get_current_user_token_payload)):
+    storage = SecurityStorage(load_config().database.url)
+    storage.update_settings(data, payload.get("org_id") or payload["sub"])
+    return {"message": "Settings updated"}
 
 app.include_router(api_router)
 

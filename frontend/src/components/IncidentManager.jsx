@@ -54,11 +54,15 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
             }).toString();
 
             // 1. Fetch filtered list for the table
-            const res = await fetch(`${BACKEND_URL}/incidents?${query}`);
+            const res = await fetch(`${BACKEND_URL}/api/incidents?${query}`, {
+                headers: { 'Authorization': `Bearer ${user.access_token}` }
+            });
             const data = await res.json();
 
-            // 2. Fetch stats from dedicated endpoint to ensure accuracy across all filters
-            const statsRes = await fetch(`${BACKEND_URL}/stats?filter=${filters.time}&_cb=${Date.now()}`);
+            // 2. Fetch stats from dedicated endpoint
+            const statsRes = await fetch(`${BACKEND_URL}/api/stats?filter=${filters.time}`, {
+                headers: { 'Authorization': `Bearer ${user.access_token}` }
+            });
             const statsData = await statsRes.json();
 
             if (Array.isArray(data)) {
@@ -81,9 +85,12 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
     const handleUpdateStatus = async (id, newStatus) => {
         setProcessingId(id);
         try {
-            const res = await fetch(`${BACKEND_URL}/incidents/${id}/status`, {
+            const res = await fetch(`${BACKEND_URL}/api/incidents/${id}/status`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${user.access_token}`
+                },
                 body: JSON.stringify({ status: newStatus, user: `${user.firstName} ${user.lastName}` })
             });
             if (res.ok) {
