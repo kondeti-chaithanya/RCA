@@ -41,8 +41,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global orchestrator instance (initialized on startup)
+# Global runtime objects (initialized on startup)
 orchestrator = None
+runtime_config = None
+startup_error = None
 
 # Initialize Firebase Admin (Try to find service account)
 try:
@@ -59,20 +61,36 @@ except Exception as e:
 
 @app.on_event("startup")
 async def startup_event():
-    global orchestrator
-    config = load_config()
-    logger.info(f"AIOps Config: Webhook Base URL = {config.webhook.base_url}")
-    
-    # Masked connection string for debugging
-    db_url = config.database.url or "NONE"
-    if db_url.startswith("mongodb"):
-        prefix = db_url.split("@")[-1] if "@" in db_url else db_url
-        logger.info(f"AIOps Config: Database URL (Masked) = {db_url[:10]}...@{prefix}")
-    else:
-         logger.info(f"AIOps Config: Database URL = {db_url}")
-         
-    orchestrator = InvestigationOrchestrator(config)
-    logger.info("AIOps Orchestrator initialized")
+    global orchestrator, runtime_config, startup_error
+    try:
+        runtime_config = load_config()
+        logger.info(f"AIOps Config: Webhook Base URL = {runtime_config.webhook.base_url}")
+        
+        # Masked connection string for debugging
+        db_url = runtime_config.database.url or "NONE"
+        if db_url.startswith("mongodb"):
+            prefix = db_url.split("@")[-1] if "@" in db_url else db_url
+            logger.info(f"AIOps Config: Database URL (Masked) = {db_url[:10]}...@{prefix}")
+        else:
+             logger.info(f"AIOps Config: Database URL = {db_url}")
+             
+        orchestrator = InvestigationOrchestrator(runtime_config)
+        startup_error = None
+        logger.info("AIOps Orchestrator initialized")
+    except Exception as e:
+        # Keep API process alive so endpoints can return JSON errors instead of causing ALB 503.
+        startup_error = str(e)
+        orchestrator = None
+        runtime_config = None
+        logger.exception("Startup initialization failed; running in degraded mode: %s", e)
+
+def _get_runtime_config():
+    """Load config safely at request-time to avoid hard startup dependency."""
+    global runtime_config
+    if runtime_config is not None:
+        return runtime_config
+    runtime_config = load_config()
+    return runtime_config
 
 class AlertPayload(BaseModel):
     receiver: Optional[str] = "generic-webhook"
@@ -189,7 +207,10 @@ async def receive_alert(request: Request, background_tasks: BackgroundTasks, tok
 
 @api_router.get("/health")
 async def health():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy" if startup_error is None else "degraded",
+        "startup_error": startup_error
+    }
 
 # --- AUTHENTICATION ROUTES ---
 
@@ -370,21 +391,28 @@ async def connect_integration(request: IntegrationConnectRequest, payload: dict 
 
 @api_router.get("/integrations/webhooks")
 async def get_webhooks(payload: dict = Depends(get_current_user_token_payload)):
-    cfg = load_config()
+    cfg = _get_runtime_config()
     storage = WebhookStorage(cfg.database.url, cfg.webhook.base_url)
     return storage.get_webhooks(payload["sub"], payload.get("org_id"))
 
 @api_router.post("/integrations/webhook/generate")
 async def generate_webhook(data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
-    cfg = load_config()
-    storage = WebhookStorage(cfg.database.url, cfg.webhook.base_url)
-    webhook_name = (data or {}).get("name") or "Inbound Webhook"
-    token = storage.generate_token(payload["sub"], payload.get("org_id"), webhook_name)
-    return {
-        "token": token,
-        "name": webhook_name,
-        "url": f"{cfg.webhook.base_url}/api/alert/{token}"
-    }
+    try:
+        cfg = _get_runtime_config()
+        storage = WebhookStorage(cfg.database.url, cfg.webhook.base_url)
+        webhook_name = (data or {}).get("name") or "Inbound Webhook"
+        token = storage.generate_token(payload["sub"], payload.get("org_id"), webhook_name)
+        return {
+            "token": token,
+            "name": webhook_name,
+            "url": f"{cfg.webhook.base_url}/api/alert/{token}"
+        }
+    except Exception as e:
+        logger.exception("Webhook generation failed: %s", e)
+        return JSONResponse(
+            status_code=500,
+            content={"error": f"Webhook generation failed: {str(e)}"}
+        )
 
 @api_router.get("/security/keys")
 async def get_security_keys(payload: dict = Depends(get_current_user_token_payload)):

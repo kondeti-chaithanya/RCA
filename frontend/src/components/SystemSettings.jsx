@@ -576,22 +576,48 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setTestStatus('loading');
         setStep('testing');
         try {
-            const res = await fetch(`${BACKEND_URL}/api/integrations/webhook/generate`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${user.access_token}`
-                },
-                body: JSON.stringify({
-                    name: configData['Webhook Name'] || 'Inbound Webhook',
-                    email: user.email
-                })
+            const requestBody = JSON.stringify({
+                name: configData['Webhook Name'] || 'Inbound Webhook',
+                email: user.email
             });
-            const data = await res.json();
-            if (data.error) throw new Error(data.error);
-            setGeneratedWebhook(data);
-            setTestStatus('success');
-            setTimeout(() => setStep('success'), 1200);
+
+            let res = null;
+            let data = null;
+            let lastError = null;
+
+            // Retry transient upstream failures (e.g., 503 during backend warm-up).
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                res = await fetch(`${BACKEND_URL}/api/integrations/webhook/generate`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${user.access_token}`
+                    },
+                    body: requestBody
+                });
+
+                const raw = await res.text();
+                try {
+                    data = raw ? JSON.parse(raw) : {};
+                } catch {
+                    data = { error: raw || `HTTP ${res.status}` };
+                }
+
+                if (res.ok && !data.error) {
+                    setGeneratedWebhook(data);
+                    setTestStatus('success');
+                    setTimeout(() => setStep('success'), 1200);
+                    return;
+                }
+
+                lastError = data?.error || `HTTP ${res.status}`;
+                if (res.status !== 503 || attempt === 3) {
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+            }
+
+            throw new Error(lastError || 'Webhook generation failed');
         } catch (error) {
             console.error("Webhook generation failed:", error);
             setTestStatus('error');
