@@ -228,7 +228,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleDeleteChannel = async (id) => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/notifications/${id}`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/notifications/${id}`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email: user.email })
@@ -265,7 +265,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleToggleChannel = async (id, active) => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/notifications/${id}/toggle`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/notifications/${id}/toggle`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ active, email: user.email })
@@ -280,7 +280,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleTestChannel = async () => {
         try {
-            const res = await fetch(`${BACKEND_URL}/security/notifications/test`, {
+            const res = await fetch(`${BACKEND_URL}/api/security/notifications/test`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -359,7 +359,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const confirmRevokeKey = async (keyId) => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/keys/${keyId}`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/keys/${keyId}`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email: user.email })
@@ -378,7 +378,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
 
     const handleStartMfaSetup = async () => {
         try {
-            const response = await fetch(`${BACKEND_URL}/security/mfa/setup`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/mfa/setup`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email: user.email })
@@ -396,7 +396,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
     const handleVerifyMfaSetup = async () => {
         setMfaError('');
         try {
-            const response = await fetch(`${BACKEND_URL}/security/mfa/verify`, {
+            const response = await fetch(`${BACKEND_URL}/api/security/mfa/verify`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -604,7 +604,7 @@ const SystemSettings = ({ user, initialTab = 'integrations', onBack, onLogout, i
         setTestPayloadStatus('sending');
         try {
             // Using relative path via BACKEND_URL to avoid CORS/Mixed Content issues
-            const testUrl = `${BACKEND_URL}/alert/${generatedWebhook.token}`;
+            const testUrl = `${BACKEND_URL}/api/alert/${generatedWebhook.token}`;
             const response = await fetch(testUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
