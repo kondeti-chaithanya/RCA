@@ -281,23 +281,42 @@ class DebuggerCrew:
         """Validate that required paths exist and are accessible."""
         issues = []
         
+        # Check if remote observability is enabled (AWS, New Relic, Datadog or Custom API)
+        is_remote_enabled = False
+        if hasattr(self.config, 'aws') and self.config.aws.access_key_id: is_remote_enabled = True
+        elif hasattr(self.config, 'newrelic') and self.config.newrelic.api_key: is_remote_enabled = True
+        elif hasattr(self.config, 'datadog') and self.config.datadog.api_key: is_remote_enabled = True
+        elif hasattr(self.config, 'custom_api') and self.config.custom_api.api_key: is_remote_enabled = True
+        elif isinstance(self.config, dict):
+            if self.config.get("aws", {}).get("access_key_id"): is_remote_enabled = True
+            elif self.config.get("newrelic", {}).get("api_key"): is_remote_enabled = True
+            elif self.config.get("datadog", {}).get("api_key"): is_remote_enabled = True
+            elif self.config.get("custom_api", {}).get("api_key"): is_remote_enabled = True
+
         # Check log paths
         if not self.log_paths:
-            issues.append("❌ No log paths configured")
+            if not is_remote_enabled:
+                issues.append("❌ No log paths configured")
+            else:
+                # If remote is enabled, we don't strictly NEED local logs
+                pass
         else:
             valid_log_paths = []
             for log_path in self.log_paths:
                 if os.path.exists(log_path):
                     valid_log_paths.append(log_path)
                 else:
-                    issues.append(f"❌ Log path does not exist: {log_path}")
+                    # Only treat missing paths as issues if remote isn't there to back us up
+                    if not is_remote_enabled:
+                        issues.append(f"❌ Log path does not exist: {log_path}")
             
-            if not valid_log_paths:
+            if not valid_log_paths and not is_remote_enabled:
                 issues.append("❌ No valid log files found - cannot perform log analysis")
-            else:
-                # CRITICAL: Check if any log files actually contain errors
+            
+            # Only check for error strings if we actually have local logs
+            if valid_log_paths:
                 has_errors = self._check_logs_for_errors(valid_log_paths)
-                if not has_errors:
+                if not has_errors and not is_remote_enabled:
                     issues.append("❌ No errors found in log files - nothing to analyze")
         
         # Check code_path if configured
