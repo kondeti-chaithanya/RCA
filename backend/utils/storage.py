@@ -699,17 +699,34 @@ class WebhookStorage:
                 return {}
         return {}
 
-    def generate_token(self, owner_email: str, org_id: Optional[str] = None) -> str:
+    def generate_token(self, owner_email: str, org_id: Optional[str] = None, name: str = "Inbound Webhook") -> str:
         token = str(uuid.uuid4())
+        created_at = datetime.utcnow().isoformat()
+        url = f"{self.base_url}/api/alert/{token}"
         mapping = self._get_local_data()
-        mapping[token] = {"email": owner_email, "org_id": org_id}
+        mapping[token] = {
+            "email": owner_email,
+            "owner_email": owner_email,  # compatibility
+            "org_id": org_id,
+            "name": name,
+            "created_at": created_at,
+            "url": url
+        }
         self._save_webhooks(mapping)
         
         # Sync to MongoDB
         collection = self._get_collection("webhooks")
         if collection is not None:
             try:
-                collection.insert_one({"token": token, "owner_email": owner_email, "org_id": org_id})
+                collection.insert_one({
+                    "token": token,
+                    "owner_email": owner_email,
+                    "email": owner_email,
+                    "org_id": org_id,
+                    "name": name,
+                    "created_at": created_at,
+                    "url": url
+                })
             except Exception: pass
             
         return token
@@ -722,21 +739,73 @@ class WebhookStorage:
             try:
                 doc = collection.find_one({"token": token})
                 if doc:
-                    return {"email": doc["owner_email"], "org_id": doc.get("org_id")}
+                    return {
+                        "email": doc.get("owner_email") or doc.get("email"),
+                        "org_id": doc.get("org_id"),
+                        "name": doc.get("name"),
+                        "url": doc.get("url")
+                    }
             except Exception: pass
             
         # 2. Local fallback
         mapping = self._get_local_data()
-        return mapping.get(token)
+        meta = mapping.get(token)
+        if not meta:
+            return None
+        # normalize older local format
+        if "email" not in meta and "owner_email" in meta:
+            meta["email"] = meta["owner_email"]
+        return meta
 
     def _save_webhooks(self, webhooks: Dict[str, Any]):
         with open(self.local_storage, 'w') as f:
             json.dump(webhooks, f, indent=2)
 
-    def get_webhooks(self, owner_email: str) -> List[Dict[str, Any]]:
-        """Returns all generated webhooks for an owner."""
-        # Simplified for brevity
-        return []
+    def get_webhooks(self, owner_email: str, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Returns generated webhooks for a user/org scope."""
+        results: List[Dict[str, Any]] = []
+
+        # 1. MongoDB first
+        collection = self._get_collection("webhooks")
+        if collection is not None:
+            try:
+                query = {"org_id": org_id} if org_id else {"owner_email": owner_email}
+                docs = list(collection.find(query, {"_id": 0}))
+                for d in docs:
+                    token = d.get("token")
+                    results.append({
+                        "token": token,
+                        "name": d.get("name", "Inbound Webhook"),
+                        "owner_email": d.get("owner_email") or d.get("email"),
+                        "org_id": d.get("org_id"),
+                        "created_at": d.get("created_at"),
+                        "url": d.get("url") or (f"{self.base_url}/api/alert/{token}" if token else None)
+                    })
+                if results:
+                    return sorted(results, key=lambda x: x.get("created_at") or "", reverse=True)
+            except Exception:
+                pass
+
+        # 2. Local fallback
+        mapping = self._get_local_data()
+        for token, meta in mapping.items():
+            token_owner = meta.get("owner_email") or meta.get("email")
+            token_org = meta.get("org_id")
+            if org_id:
+                if token_org != org_id:
+                    continue
+            else:
+                if token_owner != owner_email:
+                    continue
+            results.append({
+                "token": token,
+                "name": meta.get("name", "Inbound Webhook"),
+                "owner_email": token_owner,
+                "org_id": token_org,
+                "created_at": meta.get("created_at"),
+                "url": meta.get("url") or f"{self.base_url}/api/alert/{token}"
+            })
+        return sorted(results, key=lambda x: x.get("created_at") or "", reverse=True)
 
 class SecurityStorage:
     """

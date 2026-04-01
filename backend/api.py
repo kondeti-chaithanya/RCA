@@ -28,9 +28,14 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Multi-Agent AIOps Platform")
 api_router = APIRouter(prefix="/api")
 
+# CORS origins can be overridden by RCA_CORS_ORIGINS (comma-separated) or RCA_CORS_ALLOW_ALL=true
+cors_allow_all = os.getenv("RCA_CORS_ALLOW_ALL", "false").lower() == "true"
+default_origins = "http://localhost:5173,http://localhost:3000,http://localhost:8000"
+cors_origins = [o.strip() for o in os.getenv("RCA_CORS_ORIGINS", default_origins).split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://localhost:8000"],
+    allow_origins=["*"] if cors_allow_all else cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -365,14 +370,21 @@ async def connect_integration(request: IntegrationConnectRequest, payload: dict 
 
 @api_router.get("/integrations/webhooks")
 async def get_webhooks(payload: dict = Depends(get_current_user_token_payload)):
-    # This remains per user or per org depending on preference. pooled for now.
-    return []
+    cfg = load_config()
+    storage = WebhookStorage(cfg.database.url, cfg.webhook.base_url)
+    return storage.get_webhooks(payload["sub"], payload.get("org_id"))
 
 @api_router.post("/integrations/webhook/generate")
 async def generate_webhook(data: Dict[str, str], payload: dict = Depends(get_current_user_token_payload)):
-    storage = WebhookStorage(load_config().database.url, load_config().webhook.base_url)
-    token = storage.generate_token(payload["sub"], payload.get("org_id"))
-    return {"token": token, "url": f"{load_config().webhook.base_url}/api/alert/{token}"}
+    cfg = load_config()
+    storage = WebhookStorage(cfg.database.url, cfg.webhook.base_url)
+    webhook_name = (data or {}).get("name") or "Inbound Webhook"
+    token = storage.generate_token(payload["sub"], payload.get("org_id"), webhook_name)
+    return {
+        "token": token,
+        "name": webhook_name,
+        "url": f"{cfg.webhook.base_url}/api/alert/{token}"
+    }
 
 @api_router.get("/security/keys")
 async def get_security_keys(payload: dict = Depends(get_current_user_token_payload)):
