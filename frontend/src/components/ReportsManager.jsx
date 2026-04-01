@@ -183,23 +183,25 @@ const ReportsManager = ({ user, initialIncidentId }) => {
                             onChange={(e) => setSearchTerm(e.target.value)}
                         />
                     </div>
-                    <div className="filter-box">
-                        <Filter size={18} />
-                        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                            <option value="all">All Status</option>
-                            <option value="open">Open</option>
-                            <option value="closed">Closed</option>
-                        </select>
-                    </div>
-                    <div className="filter-box">
-                        <Calendar size={18} />
-                        <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)}>
-                            <option value="all">All Time</option>
-                            <option value="hour">Last Hour</option>
-                            <option value="day">Last 24 Hours</option>
-                            <option value="week">Last 7 Days</option>
-                            <option value="month">Last 30 Days</option>
-                        </select>
+                    <div className="premium-filter-group">
+                        <div className="premium-filter-box">
+                            <Filter size={18} />
+                            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                                <option value="all">All Status</option>
+                                <option value="open">Open</option>
+                                <option value="closed">Closed</option>
+                            </select>
+                        </div>
+                        <div className="premium-filter-box">
+                            <Calendar size={18} />
+                            <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)}>
+                                <option value="all">All Time</option>
+                                <option value="hour">Last Hour</option>
+                                <option value="day">Last 24 Hours</option>
+                                <option value="week">Last 7 Days</option>
+                                <option value="month">Last 30 Days</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
             </header>

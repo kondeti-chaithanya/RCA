@@ -322,7 +322,7 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                             />
                         </div>
 
-                        <div className="filter-dropdown">
+                        <div className="premium-filter-box">
                             <Calendar size={18} />
                             <select
                                 value={timeFilter}

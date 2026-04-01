@@ -219,8 +219,8 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
                     />
                 </div>
 
-                <div className="filter-select-group">
-                    <div className="filter-select-wrapper">
+                <div className="premium-filter-group">
+                    <div className="premium-filter-box">
                         <Filter size={16} />
                         <select
                             value={filters.status}
@@ -232,7 +232,7 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
                         </select>
                     </div>
 
-                    <div className="filter-select-wrapper">
+                    <div className="premium-filter-box">
                         <Calendar size={16} />
                         <select
                             value={filters.time}
@@ -246,7 +246,7 @@ const IncidentManager = ({ user, onLogout, onViewChange }) => {
                         </select>
                     </div>
 
-                    <div className="filter-select-wrapper">
+                    <div className="premium-filter-box">
                         <Shield size={16} />
                         <select
                             value={filters.priority}
