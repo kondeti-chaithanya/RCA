@@ -1,5 +1,7 @@
 import os
 import re
+import json
+import logging
 from typing import Dict, Any, List, Optional
 
 from crewai import Crew, Task, Agent, Process
@@ -25,6 +27,8 @@ from tools.enterprise_tools import (
     create_unified_trace_tool
 )
 from utils import set_crewai_env_vars, get_env_var_name_for_provider, get_verbose_flag
+
+logger = logging.getLogger(__name__)
 
 class DebuggerCrew:
     """Main class for orchestrating the multi-agent debugger crew."""
@@ -254,6 +258,8 @@ class DebuggerCrew:
                 try:
                     result = self.crew.kickoff()
                 except Exception as e:
+                    if self._is_llm_auth_error(e):
+                        return self._build_observability_fallback_report(question, e)
                     import traceback
                     print(f"ERROR: Exception during CrewAI kickoff: {e}")
                     print(traceback.format_exc())
@@ -263,6 +269,8 @@ class DebuggerCrew:
             try:
                 result = self.crew.kickoff()
             except Exception as e:
+                if self._is_llm_auth_error(e):
+                    return self._build_observability_fallback_report(question, e)
                 import traceback
                 print(f"ERROR: Exception during CrewAI kickoff: {e}")
                 print(traceback.format_exc())
@@ -276,6 +284,87 @@ class DebuggerCrew:
         )
 
         return final_result
+
+    def _is_llm_auth_error(self, err: Exception) -> bool:
+        """Detect invalid/mismatched LLM credentials so we can return telemetry fallback."""
+        msg = str(err).lower()
+        return any(token in msg for token in [
+            "invalid_api_key",
+            "incorrect api key",
+            "authenticationerror",
+            "autherror",
+            "error code: 401",
+            "status code 401",
+            "unauthorized"
+        ])
+
+    def _extract_service_from_question(self, question: str) -> str:
+        """Extract service from alert question string."""
+        match = re.search(r"Service:\s*([^.\n]+)", question, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+        return "unknown-service"
+
+    def _safe_tool_run(self, tool_obj, **kwargs) -> Any:
+        """Run a CrewAI tool safely and always return serializable output."""
+        try:
+            result = tool_obj._run(**kwargs)
+            return result if isinstance(result, (dict, list, str, int, float, bool, type(None))) else str(result)
+        except Exception as e:
+            return f"Tool execution failed: {e}"
+
+    def _build_observability_fallback_report(self, question: str, err: Exception) -> str:
+        """
+        Build a degraded RCA output when LLM auth fails.
+        Keeps webhook/cloudwatch telemetry flowing instead of hard-failing the incident.
+        """
+        service_name = self._extract_service_from_question(question)
+        fallback = {
+            "mode": "observability_fallback",
+            "reason": "LLM authentication failed; collected direct telemetry without agent reasoning.",
+            "llm_error": str(err),
+            "service": service_name,
+            "evidence": {}
+        }
+
+        # Logs via unified provider routing (NR/DD/CW).
+        if self.unified_log_tools:
+            fallback["evidence"]["logs"] = self._safe_tool_run(
+                self.unified_log_tools[0],
+                service_name=service_name,
+                query='ERROR OR Exception OR "5xx"',
+                limit=30
+            )
+        else:
+            fallback["evidence"]["logs"] = "Unified log tool not configured."
+
+        # Traces via unified trace routing.
+        if self.trace_tools:
+            fallback["evidence"]["traces"] = self._safe_tool_run(
+                self.trace_tools[0],
+                service_name=service_name,
+                operation="",
+                limit=10
+            )
+        else:
+            fallback["evidence"]["traces"] = "Trace tool not configured."
+
+        # CloudWatch metric snapshot when AWS is configured.
+        has_aws = bool(self.aws_config.get("region"))
+        if has_aws and self.cloudwatch_tools:
+            metric_tool = next((t for t in self.cloudwatch_tools if "metric" in t.name), None)
+            if metric_tool:
+                fallback["evidence"]["cloudwatch_metrics"] = self._safe_tool_run(
+                    metric_tool,
+                    metric_name="Errors",
+                    namespace="AWS/Lambda",
+                    dimensions=[{"name": "FunctionName", "value": service_name}]
+                )
+        else:
+            fallback["evidence"]["cloudwatch_metrics"] = "CloudWatch tool not configured."
+
+        logger.error("RCA ran in observability fallback mode due to LLM auth error: %s", err)
+        return json.dumps(fallback, indent=2)
     
     def _validate_paths(self) -> str:
         """Validate that required paths exist and are accessible."""

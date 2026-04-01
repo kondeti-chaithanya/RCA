@@ -181,13 +181,18 @@ def get_env_var_name_for_provider(provider: str, var_type: str = "api_key") -> O
     if var_type == "api_key":
         # Look for API key variables
         for var in provider_vars:
-            if "API_KEY" in var:
-                return var
+            var_name = var.get("key_name") if isinstance(var, dict) else str(var)
+            if var_name and "API_KEY" in var_name:
+                return var_name
+        # Compatibility fallback for Gemini naming
+        if provider.lower() in ["google", "gemini"]:
+            return "GEMINI_API_KEY" if os.getenv("GEMINI_API_KEY") else "GOOGLE_API_KEY"
     elif var_type == "api_base":
         # Look for API base variables
         for var in provider_vars:
-            if "API_BASE" in var or "ENDPOINT" in var:
-                return var
+            var_name = var.get("key_name") if isinstance(var, dict) else str(var)
+            if var_name and ("API_BASE" in var_name or "ENDPOINT" in var_name):
+                return var_name
     
     return None
 

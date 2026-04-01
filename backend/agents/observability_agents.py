@@ -100,15 +100,9 @@ class TraceAgent:
             max_iter=3,
             memory=False,
             instructions="""
-<<<<<<< HEAD
             Use your tools to query distributed traces from the available monitoring provider.
             Identify slow spans, services returning errors (5xx), and cross-service latency bottlenecks.
             Provide a structured summary of the trace evidence.
-=======
-            Use your tools to query Jaeger traces.
-            Identify slow spans and services returning 5xx within a trace.
-            Provide a summary of the trace evidence.
->>>>>>> parent of ae412f6 (updated with providers/for real telemetry)
             """
 
 

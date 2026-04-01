@@ -149,16 +149,29 @@ def get_env_api_key(provider: str) -> Optional[str]:
     """Get API key from environment variables for a specific provider."""
     provider_vars = ENV_VARS.get(provider.lower(), [])
     for var in provider_vars:
-        if "API_KEY" in var:
-            return os.getenv(var)
+        key_name = var.get("key_name") if isinstance(var, dict) else str(var)
+        if not key_name:
+            continue
+        if "API_KEY" in key_name:
+            value = os.getenv(key_name)
+            if value:
+                return value
+    # Compatibility fallback for Gemini/Google naming
+    if provider.lower() in ("gemini", "google"):
+        return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     return None
 
 def get_env_api_base(provider: str) -> Optional[str]:
     """Get API base from environment variables for a specific provider."""
     provider_vars = ENV_VARS.get(provider.lower(), [])
     for var in provider_vars:
-        if "API_BASE" in var or "ENDPOINT" in var:
-            return os.getenv(var)
+        key_name = var.get("key_name") if isinstance(var, dict) else str(var)
+        if not key_name:
+            continue
+        if "API_BASE" in key_name or "ENDPOINT" in key_name:
+            value = os.getenv(key_name)
+            if value:
+                return value
     return None
 
 def validate_code_path(code_path: str) -> Optional[str]:
@@ -217,10 +230,6 @@ def get_env_overrides() -> Dict[str, Any]:
     STANDARD_FALLBACKS = {
         "MONGODB_URI": ("database", "url"),
         "DATABASE_URL": ("database", "url"),
-        "OPENAI_API_KEY": ("llm", "api_key"),
-        "ANTHROPIC_API_KEY": ("llm", "api_key"),
-        "GOOGLE_API_KEY": ("llm", "api_key"),
-        "GEMINI_API_KEY": ("llm", "api_key"),
         "AWS_REGION": ("aws", "region"),
         "AWS_DEFAULT_REGION": ("aws", "region"),
         "AWS_ACCESS_KEY_ID": ("aws", "access_key_id"),
