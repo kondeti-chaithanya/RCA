@@ -296,7 +296,7 @@ class DebuggerCrew:
         return final_result
 
     def _is_llm_auth_error(self, err: Exception) -> bool:
-        """Detect invalid/mismatched LLM credentials so we can return telemetry fallback."""
+        """Detect LLM-provider failures so we can still return telemetry-based RCA output."""
         msg = str(err).lower()
         return any(token in msg for token in [
             "invalid_api_key",
@@ -305,7 +305,12 @@ class DebuggerCrew:
             "autherror",
             "error code: 401",
             "status code 401",
-            "unauthorized"
+            "unauthorized",
+            "not_found",
+            "model is not found",
+            "call listmodels",
+            "native provider not available",
+            "error importing native provider"
         ])
 
     def _extract_service_from_question(self, question: str) -> str:
@@ -380,17 +385,22 @@ class DebuggerCrew:
         """Validate that required paths exist and are accessible."""
         issues = []
         
-        # Check if remote observability is enabled (AWS, New Relic, Datadog or Custom API)
+        # Check if remote observability is enabled (AWS, New Relic, Datadog, Custom API or Jaeger/Prometheus)
         is_remote_enabled = False
-        if hasattr(self.config, 'aws') and self.config.aws.access_key_id: is_remote_enabled = True
+        if hasattr(self.config, 'aws') and self.config.aws.region: is_remote_enabled = True
         elif hasattr(self.config, 'newrelic') and self.config.newrelic.api_key: is_remote_enabled = True
         elif hasattr(self.config, 'datadog') and self.config.datadog.api_key: is_remote_enabled = True
         elif hasattr(self.config, 'custom_api') and self.config.custom_api.api_key: is_remote_enabled = True
+        elif hasattr(self.config, 'observability') and (
+            self.config.observability.prometheus_url or self.config.observability.jaeger_url
+        ): is_remote_enabled = True
         elif isinstance(self.config, dict):
-            if self.config.get("aws", {}).get("access_key_id"): is_remote_enabled = True
+            if self.config.get("aws", {}).get("region"): is_remote_enabled = True
             elif self.config.get("newrelic", {}).get("api_key"): is_remote_enabled = True
             elif self.config.get("datadog", {}).get("api_key"): is_remote_enabled = True
             elif self.config.get("custom_api", {}).get("api_key"): is_remote_enabled = True
+            elif self.config.get("observability", {}).get("prometheus_url") or self.config.get("observability", {}).get("jaeger_url"):
+                is_remote_enabled = True
 
         # Check log paths
         if not self.log_paths:

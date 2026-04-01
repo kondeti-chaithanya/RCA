@@ -76,6 +76,8 @@ jobs:
                 "portMappings": [{ "containerPort": 8000, "hostPort": 8000 }],
                 "essential": true,
                 "environment": [
+                  { "name": "RCA_LLM_PROVIDER", "value": "gemini" },
+                  { "name": "RCA_LLM_MODEL", "value": "gemini/gemini-2.0-flash" },
                   { "name": "RCA_AWS_REGION", "value": "${{ env.AWS_REGION }}" },
                   { "name": "RCA_WEBHOOK_BASE_URL", "value": "$ALB_BASE_URL" },
                   { "name": "PORT", "value": "8000" }

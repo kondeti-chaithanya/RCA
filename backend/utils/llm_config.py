@@ -10,6 +10,27 @@ from .constants import (
     ENV_VARS, DEFAULT_API_BASES, CREWAI_ENV_VARS, MODELS
 )
 
+def _gemini_model_candidates(current_model: str) -> List[str]:
+    """Return a prioritized list of Gemini model names to try when one is unavailable."""
+    candidates = [
+        current_model,
+        "gemini/gemini-2.0-flash",
+        "gemini/gemini-2.0-flash-001",
+        "gemini/gemini-2.5-flash",
+        "gemini/gemini-1.5-flash-latest",
+        "gemini/gemini-1.5-pro-latest",
+    ]
+    # Deduplicate while preserving order
+    seen = set()
+    unique = []
+    for item in candidates:
+        if not item:
+            continue
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique
+
 def _detect_provider_from_model(model: str) -> str:
     """Detect the provider based on the model name by searching through MODELS constant.
     
@@ -229,8 +250,8 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
     default_models = {
         "openai": "gpt-4o-mini",
         "anthropic": "claude-3-5-sonnet-20240620",
-        "gemini": "gemini/gemini-1.5-flash",
-        "google": "gemini/gemini-1.5-flash",
+        "gemini": "gemini/gemini-2.0-flash",
+        "google": "gemini/gemini-2.0-flash",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
@@ -239,7 +260,7 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
 
     # Guard against invalid provider/model combinations.
     if provider in ("gemini", "google") and model and model.lower().startswith("gpt-"):
-        model = "gemini/gemini-1.5-flash"
+        model = "gemini/gemini-2.0-flash"
         
     if hasattr(llm_config, 'temperature'):
         temperature = llm_config.temperature
@@ -410,7 +431,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
             provider = "gemini"
             api_key = gemini_key
             if not model or model.lower().startswith("gpt-"):
-                model = "gemini/gemini-1.5-flash"
+                model = "gemini/gemini-2.0-flash"
     
     # Set the API key in environment if provided
     if api_key:
@@ -511,9 +532,37 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
         return LLM(**llm_config)
         
     except Exception as e:
+        # Retry with alternate Gemini model names when API returns model-not-found.
+        msg = str(e).lower()
+        is_gemini = provider.lower() in ["gemini", "google"] or str(model).lower().startswith("gemini/")
+        model_not_found = any(s in msg for s in [
+            "not_found",
+            "model is not found",
+            "models/",
+            "call listmodels",
+            "not supported for generatecontent"
+        ])
+        if is_gemini and model_not_found:
+            for candidate in _gemini_model_candidates(model):
+                if candidate == model:
+                    continue
+                retry_config = {
+                    "model": candidate if candidate.startswith("gemini/") else f"gemini/{candidate}",
+                    "temperature": temperature,
+                    **additional_params
+                }
+                if api_key:
+                    retry_config["api_key"] = api_key
+                if api_base:
+                    retry_config["base_url"] = api_base
+                try:
+                    print(f"WARN: Gemini model '{model}' unavailable. Retrying with '{retry_config['model']}'.")
+                    return LLM(**retry_config)
+                except Exception:
+                    continue
+
         # Fallback: some environments don't have native provider extras (e.g. crewai[google-genai]).
         # Retry with LiteLLM-style model routing by removing provider.
-        msg = str(e).lower()
         missing_native_provider = any(s in msg for s in [
             "native provider not available",
             "error importing native provider",
@@ -581,8 +630,8 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
     default_models = {
         "openai": "gpt-4o-mini",
         "anthropic": "claude-3-5-sonnet-20240620",
-        "gemini": "gemini/gemini-1.5-flash",
-        "google": "gemini/gemini-1.5-flash",
+        "gemini": "gemini/gemini-2.0-flash",
+        "google": "gemini/gemini-2.0-flash",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
@@ -591,7 +640,7 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
 
     # Guard against invalid provider/model combinations.
     if provider in ("gemini", "google") and model and model.lower().startswith("gpt-"):
-        model = "gemini/gemini-1.5-flash"
+        model = "gemini/gemini-2.0-flash"
         
     if hasattr(llm_config, 'temperature'):
         temperature = llm_config.temperature
