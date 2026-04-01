@@ -380,6 +380,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
             os.environ["ANTHROPIC_API_KEY"] = api_key
         elif provider.lower() in ["google", "gemini"]:
             os.environ["GOOGLE_API_KEY"] = api_key
+            os.environ["GEMINI_API_KEY"] = api_key
         elif provider.lower() == "deepseek":
             os.environ["DEEPSEEK_API_KEY"] = api_key
         elif provider.lower() == "nvidia_nim":
@@ -418,6 +419,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
                 os.environ["OPENAI_API_KEY"] = api_key
             elif detected_provider == "gemini":
                 os.environ["GOOGLE_API_KEY"] = api_key
+                os.environ["GEMINI_API_KEY"] = api_key
             elif detected_provider == "groq":
                 os.environ["GROQ_API_KEY"] = api_key
             elif detected_provider == "nvidia_nim":
@@ -449,6 +451,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
         # Build base configuration
         llm_config = {
             "model": model,
+            "provider": provider if provider.lower() not in ["custom", "openai"] else None,
             "temperature": temperature,
             **additional_params  # Include additional parameters
         }
@@ -458,6 +461,11 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
             llm_config["api_key"] = api_key
         if api_base:
             llm_config["base_url"] = api_base
+            
+        # Ensure we don't accidentally send 'None' provider
+        if not llm_config.get("provider"):
+            del llm_config["provider"]
+
         llm = LLM(**llm_config)
         
         return llm

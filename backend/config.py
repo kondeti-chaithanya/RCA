@@ -220,6 +220,7 @@ def get_env_overrides() -> Dict[str, Any]:
         "OPENAI_API_KEY": ("llm", "api_key"),
         "ANTHROPIC_API_KEY": ("llm", "api_key"),
         "GOOGLE_API_KEY": ("llm", "api_key"),
+        "GEMINI_API_KEY": ("llm", "api_key"),
         "AWS_REGION": ("aws", "region"),
         "AWS_DEFAULT_REGION": ("aws", "region"),
         "AWS_ACCESS_KEY_ID": ("aws", "access_key_id"),
