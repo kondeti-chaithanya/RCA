@@ -222,3 +222,4 @@ jobs:
             --launch-type FARGATE \
             --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
             --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
+            
