@@ -6,6 +6,7 @@ A production-grade, AI-driven **Root Cause Analysis (RCA)** engine that automate
 
 ## System Architecture
 
+
 The platform bridges modern observability tools with a **Multi-Agent Orchestrator** to provide human-readable diagnoses for complex system failures.
 
 ```mermaid
