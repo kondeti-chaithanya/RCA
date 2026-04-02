@@ -1,17 +1,3 @@
 .login-hero-section {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-}
-
-.login-hero-section .hero-text {
-    max-width: 500px;
-}
-
-@media (max-width: 992px) {
-    .login-hero-section .hero-text {
-        padding: 0 24px;
-        text-align: center;
-        margin: 0 auto;
-    }
+    display: none;
 }

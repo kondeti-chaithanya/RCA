@@ -1,7 +1,7 @@
 .dashboard-layout {
-    --bg-deep: #0a0a0a;
-    --bg-card: #151515;
-    --bg-sidebar: #0d0d0d;
+    --bg-deep: #0f1117;
+    --bg-card: #1a1d2e;
+    --bg-sidebar: #0d0f1c;
     --accent-red: #ff3b30;
     --accent-blue: #007aff;
     --accent-green: #34c759;
@@ -16,7 +16,7 @@
     display: flex;
     width: 100%;
     height: 100vh;
-    background-color: var(--bg-deep);
+    background: linear-gradient(135deg, #0f1117 0%, #131629 50%, #0f1420 100%);
     color: var(--text-main);
     overflow: hidden;
     font-family: 'Inter', sans-serif;

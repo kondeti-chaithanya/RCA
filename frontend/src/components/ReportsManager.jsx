@@ -1,539 +1,605 @@
 import React, { useState, useEffect } from 'react';
 import { jsPDF } from 'jspdf';
 import {
-    FileText,
-    Send,
-    Download,
-    X,
-    AlertTriangle,
-    CheckCircle,
-    Clock,
-    ChevronRight,
-    Search,
-    Filter,
-    Shield,
-    Calendar
+    FileText, Send, Download, X, AlertTriangle, CheckCircle,
+    Clock, Search, Filter, Shield, Calendar, ChevronRight,
+    Activity, TrendingUp, Hash, Server, AlertCircle, ExternalLink
 } from 'lucide-react';
-import './ReportsManager.css';
 import { BACKEND_URL } from '../constants';
 
+// ─── Utility ───────────────────────────────────────────────────────────────────
+const safe = (val, fallback = 'N/A') => {
+    if (val === null || val === undefined) return fallback;
+    const s = String(val).trim();
+    return s.length ? s : fallback;
+};
+
+const toList = (value) => {
+    if (!value) return [];
+    if (Array.isArray(value)) return value.map(v => safe(v, '')).filter(Boolean);
+    if (typeof value === 'string') return value.split(/\n|•|-\s+/).map(v => v.trim()).filter(Boolean);
+    if (typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k}: ${safe(v)}`);
+    return [safe(value)];
+};
+
+const parseRca = (value) => {
+    if (!value) return { raw: '' };
+    if (typeof value === 'object') return { parsed: value, raw: JSON.stringify(value) };
+    const text = String(value).trim();
+    if (text.startsWith('{') && text.endsWith('}')) {
+        try { return { parsed: JSON.parse(text), raw: text }; } catch {}
+    }
+    return { raw: text };
+};
+
+// ─── Status helpers ────────────────────────────────────────────────────────────
+const severityConfig = {
+    critical: { bg: 'rgba(239,68,68,0.12)', color: '#f87171' },
+    high:     { bg: 'rgba(249,115,22,0.12)', color: '#fb923c' },
+    moderate: { bg: 'rgba(234,179,8,0.12)',  color: '#facc15' },
+    low:      { bg: 'rgba(34,197,94,0.12)',  color: '#4ade80' },
+};
+
+const SeverityBadge = ({ severity }) => {
+    const cfg = severityConfig[severity?.toLowerCase()] || { bg: 'rgba(148,163,184,0.1)', color: '#94a3b8' };
+    return (
+        <span style={{ ...S.badge, background: cfg.bg, color: cfg.color }}>
+            {severity || 'Unknown'}
+        </span>
+    );
+};
+
+const StatusChip = ({ status }) => {
+    const isOpen = status?.toLowerCase() === 'open';
+    return (
+        <span style={{ ...S.badge, background: isOpen ? 'rgba(249,115,22,0.12)' : 'rgba(34,197,94,0.12)', color: isOpen ? '#fb923c' : '#4ade80' }}>
+            {isOpen ? <Clock size={10} style={{ marginRight: 4 }} /> : <CheckCircle size={10} style={{ marginRight: 4 }} />}
+            {status?.toUpperCase()}
+        </span>
+    );
+};
+
+const ConfidenceBar = ({ score = 0 }) => {
+    const pct = Math.round(score * 100);
+    const color = pct >= 70 ? '#4ade80' : pct >= 50 ? '#facc15' : '#f87171';
+    return (
+        <div style={S.confWrap}>
+            <div style={{ ...S.confBar, background: `${color}18` }}>
+                <div style={{ ...S.confFill, width: `${pct}%`, background: color }} />
+            </div>
+            <span style={{ color, fontSize: 12, fontWeight: 700, minWidth: 36 }}>{pct}%</span>
+        </div>
+    );
+};
+
+// ─── PDF Generator ─────────────────────────────────────────────────────────────
+const generatePDF = (incident) => {
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const PW = doc.internal.pageSize.getWidth();
+    const PH = doc.internal.pageSize.getHeight();
+    const M = 18;         // margin
+    const CW = PW - M * 2; // content width
+    let y = 0;
+
+    const rca = parseRca(incident?.rca_result);
+    const parsed = rca.parsed || {};
+    const payload = incident?.alert_payload || {};
+    const labels = payload.labels || {};
+    const annotations = payload.annotations || {};
+
+    const summaryText =
+        parsed.executive_summary || parsed.summary || parsed.root_cause ||
+        parsed.analysis || parsed.findings || rca.raw;
+
+    const actions = toList(
+        parsed.suggested_actions || parsed.recommendations ||
+        parsed.next_steps || parsed.remediation
+    );
+
+    const evidenceLines = toList(parsed.evidence);
+    const confidencePct = Math.round((incident?.confidence_score || 0) * 100);
+
+    // ── Helpers ──
+    const addPageIfNeeded = (h) => {
+        if (y + h > PH - M) { doc.addPage(); y = M; }
+    };
+
+    const text = (str, x, yPos, opts = {}) => {
+        doc.setFont('helvetica', opts.bold ? 'bold' : 'normal');
+        doc.setFontSize(opts.size || 10);
+        doc.setTextColor(...(opts.color || [50, 55, 65]));
+        doc.text(str, x, yPos, opts);
+    };
+
+    const wrappedText = (str, size = 9.5, color = [80, 88, 100], bold = false, indent = 0) => {
+        const normalized = safe(str, '');
+        if (!normalized) return;
+        doc.setFont('helvetica', bold ? 'bold' : 'normal');
+        doc.setFontSize(size);
+        doc.setTextColor(...color);
+        const lines = doc.splitTextToSize(normalized, CW - indent);
+        addPageIfNeeded(lines.length * 5 + 3);
+        doc.text(lines, M + indent, y);
+        y += lines.length * 5 + 3;
+    };
+
+    const sectionTitle = (title, color = [30, 36, 50]) => {
+        addPageIfNeeded(14);
+        y += 4;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(120, 130, 150);
+        doc.text(title.toUpperCase(), M, y);
+        y += 5;
+        doc.setDrawColor(220, 225, 235);
+        doc.setLineWidth(0.3);
+        doc.line(M, y, PW - M, y);
+        y += 6;
+    };
+
+    const kv = (label, value) => {
+        if (!value || value === 'N/A') return;
+        const line = safe(value);
+        const full = `${label}: ${line}`;
+        const lines = doc.splitTextToSize(full, CW);
+        addPageIfNeeded(lines.length * 5 + 2);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(100, 110, 125);
+        // label portion
+        const lw = doc.getTextWidth(`${label}: `);
+        doc.text(`${label}: `, M, y);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(40, 48, 60);
+        // value on same line
+        const valuePart = doc.splitTextToSize(line, CW - lw);
+        doc.text(valuePart[0], M + lw, y);
+        if (valuePart.length > 1) {
+            y += 5;
+            const rest = doc.splitTextToSize(valuePart.slice(1).join(' '), CW);
+            addPageIfNeeded(rest.length * 5);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(40, 48, 60);
+            doc.text(rest, M, y);
+            y += rest.length * 5;
+        }
+        y += 6;
+    };
+
+    const bulletItem = (item, idx) => {
+        const str = safe(item, '');
+        if (!str) return;
+        const numStr = `${idx + 1}.`;
+        const lines = doc.splitTextToSize(str, CW - 8);
+        addPageIfNeeded(lines.length * 5 + 2);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(99, 102, 241);
+        doc.text(numStr, M, y);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(40, 48, 60);
+        doc.text(lines, M + 7, y);
+        y += lines.length * 5 + 3;
+    };
+
+    const pillBox = (label, value, x, yPos, w, accentR, accentG, accentB) => {
+        doc.setFillColor(accentR, accentG, accentB, 0.08);
+        doc.setFillColor(accentR + (255 - accentR) * 0.9, accentG + (255 - accentG) * 0.9, accentB + (255 - accentB) * 0.9);
+        doc.roundedRect(x, yPos, w, 17, 2, 2, 'F');
+        doc.setDrawColor(accentR, accentG, accentB);
+        doc.setLineWidth(0.4);
+        doc.roundedRect(x, yPos, w, 17, 2, 2);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 110, 130);
+        doc.text(label, x + 4, yPos + 6);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.setTextColor(accentR, accentG, accentB);
+        doc.text(value, x + 4, yPos + 14);
+    };
+
+    // ═══════════════════════════════════════════
+    // PAGE 1 HEADER — navy + accent stripe
+    // ═══════════════════════════════════════════
+    doc.setFillColor(12, 17, 32);
+    doc.rect(0, 0, PW, 38, 'F');
+
+    // left accent bar
+    doc.setFillColor(99, 102, 241);
+    doc.rect(0, 0, 4, 38, 'F');
+
+    // title
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(245, 248, 255);
+    doc.text('INCIDENT ANALYSIS BRIEF', M, 17);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 115, 145);
+    doc.text('AI-powered root cause summary  ·  not a definitive diagnosis', M, 26);
+
+    // status badge top right
+    const status = safe(incident?.status, 'open').toUpperCase();
+    const isOpen = status === 'OPEN';
+    const badgeR = isOpen ? 249 : 34, badgeG = isOpen ? 115 : 197, badgeB = isOpen ? 22 : 94;
+    const bw = 24;
+    const bx = PW - M - bw;
+    doc.setFillColor(badgeR + (255 - badgeR) * 0.8, badgeG + (255 - badgeG) * 0.8, badgeB + (255 - badgeB) * 0.8);
+    doc.roundedRect(bx, 12, bw, 9, 1.5, 1.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(badgeR, badgeG, badgeB);
+    doc.text(status, bx + bw / 2, 18, { align: 'center' });
+
+    y = 48;
+
+    // ── Metric pills row ──
+    const pillW = (CW - 8) / 3;
+    const confColor = confidencePct >= 70 ? [34, 197, 94] : confidencePct >= 50 ? [234, 179, 8] : [239, 68, 68];
+    pillBox('AI Confidence', `${confidencePct}%`, M, y, pillW, ...confColor);
+    pillBox('Priority', safe(incident?.priority, 'P2'), M + pillW + 4, y, pillW, 99, 102, 241);
+    pillBox('Severity', safe(incident?.severity, 'Moderate'), M + (pillW + 4) * 2, y, pillW, 249, 115, 22);
+    y += 26;
+
+    // ── Incident snapshot ──
+    sectionTitle('Incident Snapshot');
+    kv('Incident ID', incident?.id);
+    kv('Alert Name', incident?.alert_name);
+    kv('Service', incident?.service);
+    kv('Detected At', incident?.timestamp ? new Date(incident.timestamp).toLocaleString() : null);
+    if (incident?.closed_at) kv('Resolved At', new Date(incident.closed_at).toLocaleString());
+
+    // ── Alert context ──
+    sectionTitle('Alert Context');
+    kv('Summary', annotations.summary);
+    kv('Description', annotations.description);
+    if (labels.region)   kv('Region', labels.region);
+    if (labels.account)  kv('Account', labels.account);
+    if (labels.cluster)  kv('Cluster', labels.cluster);
+    if (labels.resource) kv('Resource', labels.resource);
+
+    // ── Findings ──
+    sectionTitle('Automated Findings');
+    if (summaryText) {
+        wrappedText(summaryText, 9.5, [40, 48, 60]);
+        y += 2;
+    }
+
+    // ── Evidence ──
+    if (evidenceLines.length > 0) {
+        sectionTitle('Evidence Highlights');
+        evidenceLines.slice(0, 8).forEach((e, i) => bulletItem(e, i));
+    }
+
+    // ── Actions ──
+    sectionTitle('Recommended Actions');
+    const actionItems = actions.length > 0 ? actions.slice(0, 10) : [
+        'Verify alert conditions and current service health.',
+        'Review recent deployments and configuration changes.',
+        'Inspect application logs for the impacted service.',
+        'Confirm downstream dependency health and resource saturation.',
+    ];
+    actionItems.forEach((a, i) => bulletItem(a, i));
+
+    // ── Disclaimer ──
+    sectionTitle('Notes & Assumptions');
+    wrappedText(
+        'This report is generated automatically from alert telemetry and AI analysis. ' +
+        'It is intended for triage purposes and may not represent the definitive root cause.',
+        9, [100, 110, 130]
+    );
+
+    // ── Footer on every page ──
+    const totalPages = doc.getNumberOfPages();
+    for (let i = 1; i <= totalPages; i++) {
+        doc.setPage(i);
+        // bottom rule
+        doc.setDrawColor(220, 225, 235);
+        doc.setLineWidth(0.3);
+        doc.line(M, PH - 12, PW - M, PH - 12);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(160, 168, 180);
+        doc.text('RCA AI Platform  ·  Automated Analysis', M, PH - 7);
+        doc.text(`Page ${i} of ${totalPages}`, PW - M, PH - 7, { align: 'right' });
+    }
+
+    doc.save(`Incident-Brief-${incident?.id?.slice(0, 8) || 'report'}.pdf`);
+};
+
+// ─── Main Component ────────────────────────────────────────────────────────────
 const ReportsManager = ({ user, initialIncidentId }) => {
     const [incidents, setIncidents] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [selectedIncident, setSelectedIncident] = useState(null);
+    const [selected, setSelected] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [timeFilter, setTimeFilter] = useState('all');
     const [notification, setNotification] = useState(null);
-
     const isAdmin = user?.role === 'admin';
 
+    const authHeaders = { 'Authorization': `Bearer ${user?.access_token}` };
+
     useEffect(() => {
+        const fetchIncidents = async () => {
+            if (!user?.access_token) return;
+            setLoading(true);
+            try {
+                const res = await fetch(`${BACKEND_URL}/api/incidents?time=${timeFilter}`, { headers: authHeaders });
+                const data = await res.json();
+                setIncidents(Array.isArray(data) ? data : []);
+            } catch { showNotification('Error', 'Failed to load incidents', 'error'); }
+            finally { setLoading(false); }
+        };
         fetchIncidents();
     }, [timeFilter]);
 
-    const fetchIncidents = async () => {
-        if (!user?.access_token) return;
-        try {
-            setLoading(true);
-            const response = await fetch(`${BACKEND_URL}/api/incidents?time=${timeFilter}`, {
-                headers: { 'Authorization': `Bearer ${user.access_token}` }
-            });
-            const data = await response.json();
-            setIncidents(data);
-        } catch (error) {
-            console.error('Error fetching incidents:', error);
-            showNotification('Error', 'Failed to load report data', 'error');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     useEffect(() => {
         if (initialIncidentId && incidents.length > 0) {
-            const incident = incidents.find(i => i.id === initialIncidentId);
-            if (incident) {
-                setSelectedIncident(incident);
-            }
+            const inc = incidents.find(i => i.id === initialIncidentId);
+            if (inc) setSelected(inc);
         }
     }, [initialIncidentId, incidents]);
-
-    const handleSendAlert = async (e, incidentId) => {
-        e.stopPropagation();
-        try {
-            const response = await fetch(`${BACKEND_URL}/api/incidents/${incidentId}/send-alert`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${user.access_token}`
-                },
-                body: JSON.stringify({ user: `${user.firstName} ${user.lastName}` })
-            });
-            const data = await response.json();
-            if (data.status === 'success') {
-                showNotification('Success', 'Alert broadcasted to all channels', 'success');
-            } else {
-                showNotification('Error', data.error || 'Failed to send alert', 'error');
-            }
-        } catch (error) {
-            showNotification('Error', 'Communication failure', 'error');
-        }
-    };
-
-    const handleDownloadReport = async (incidentId) => {
-        try {
-            const response = await fetch(`${BACKEND_URL}/api/incidents/${incidentId}/report`, {
-                headers: { 'Authorization': `Bearer ${user.access_token}` }
-            });
-            const data = await response.json();
-            if (data.status === 'success') {
-                const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-                const incident = incidents.find(i => i.id === incidentId) || selectedIncident;
-                const pageWidth = doc.internal.pageSize.getWidth();
-                const pageHeight = doc.internal.pageSize.getHeight();
-                const margin = 16;
-                const contentWidth = pageWidth - margin * 2;
-                let y = 18;
-
-                const safeText = (val, fallback = 'N/A') => {
-                    if (val === null || val === undefined) return fallback;
-                    const str = String(val).trim();
-                    return str.length ? str : fallback;
-                };
-
-                const addPageIfNeeded = (neededHeight) => {
-                    if (y + neededHeight > pageHeight - margin) {
-                        doc.addPage();
-                        y = margin;
-                    }
-                };
-
-                const addSectionTitle = (title) => {
-                    addPageIfNeeded(12);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(12);
-                    doc.setTextColor(30, 30, 30);
-                    doc.text(title, margin, y);
-                    y += 6;
-                    doc.setDrawColor(220, 220, 220);
-                    doc.line(margin, y, pageWidth - margin, y);
-                    y += 6;
-                };
-
-                const addParagraph = (text, fontSize = 10) => {
-                    const normalized = safeText(text, '');
-                    if (!normalized) return;
-                    doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(fontSize);
-                    doc.setTextColor(60, 60, 60);
-                    const lines = doc.splitTextToSize(normalized, contentWidth);
-                    addPageIfNeeded(lines.length * 5 + 4);
-                    doc.text(lines, margin, y);
-                    y += lines.length * 5 + 4;
-                };
-
-                const addKeyValueRows = (rows) => {
-                    rows.forEach(([label, value]) => {
-                        const text = `${label}: ${safeText(value)}`;
-                        const lines = doc.splitTextToSize(text, contentWidth);
-                        addPageIfNeeded(lines.length * 5 + 2);
-                        doc.setFont('helvetica', 'normal');
-                        doc.setFontSize(10);
-                        doc.setTextColor(60, 60, 60);
-                        doc.text(lines, margin, y);
-                        y += lines.length * 5 + 2;
-                    });
-                    y += 2;
-                };
-
-                const addBulletList = (items) => {
-                    if (!items || items.length === 0) return;
-                    doc.setFont('helvetica', 'normal');
-                    doc.setFontSize(10);
-                    doc.setTextColor(60, 60, 60);
-                    items.forEach((item) => {
-                        const line = `- ${safeText(item, '')}`;
-                        const lines = doc.splitTextToSize(line, contentWidth);
-                        addPageIfNeeded(lines.length * 5 + 2);
-                        doc.text(lines, margin, y);
-                        y += lines.length * 5 + 2;
-                    });
-                    y += 2;
-                };
-
-                const addBadge = (label, x, yPos, bg, fg = [255, 255, 255]) => {
-                    const text = safeText(label, 'N/A').toUpperCase();
-                    doc.setFont('helvetica', 'bold');
-                    doc.setFontSize(9);
-                    const paddingX = 2;
-                    const height = 6;
-                    const width = doc.getTextWidth(text) + paddingX * 2;
-                    doc.setFillColor(bg[0], bg[1], bg[2]);
-                    doc.rect(x, yPos - height + 2, width, height, 'F');
-                    doc.setTextColor(fg[0], fg[1], fg[2]);
-                    doc.text(text, x + paddingX, yPos);
-                };
-
-                const addMetricCards = (cards) => {
-                    const gap = 4;
-                    const cardWidth = (contentWidth - gap * 2) / 3;
-                    const cardHeight = 16;
-                    addPageIfNeeded(cardHeight + 6);
-                    let x = margin;
-                    cards.forEach((card) => {
-                        doc.setFillColor(245, 247, 250);
-                        doc.setDrawColor(225, 228, 234);
-                        doc.rect(x, y, cardWidth, cardHeight, 'F');
-                        doc.rect(x, y, cardWidth, cardHeight);
-                        doc.setFont('helvetica', 'normal');
-                        doc.setFontSize(8);
-                        doc.setTextColor(100, 100, 100);
-                        doc.text(card.label, x + 4, y + 6);
-                        doc.setFont('helvetica', 'bold');
-                        doc.setFontSize(12);
-                        doc.setTextColor(25, 30, 40);
-                        doc.text(card.value, x + 4, y + 13);
-                        x += cardWidth + gap;
-                    });
-                    y += cardHeight + 8;
-                };
-
-                const parseRcaResult = (value) => {
-                    if (!value) return { raw: '' };
-                    if (typeof value === 'object') return { parsed: value, raw: JSON.stringify(value) };
-                    const text = String(value).trim();
-                    if (text.startsWith('{') && text.endsWith('}')) {
-                        try {
-                            const parsed = JSON.parse(text);
-                            return { parsed, raw: text };
-                        } catch {
-                            return { raw: text };
-                        }
-                    }
-                    return { raw: text };
-                };
-
-                const normalizeList = (value) => {
-                    if (!value) return [];
-                    if (Array.isArray(value)) return value.map(v => safeText(v, '')).filter(Boolean);
-                    if (typeof value === 'string') {
-                        return value
-                            .split(/\n|•|-\s+/)
-                            .map(v => v.trim())
-                            .filter(Boolean);
-                    }
-                    if (typeof value === 'object') {
-                        return Object.entries(value).map(([k, v]) => `${k}: ${safeText(v, '')}`);
-                    }
-                    return [safeText(value, '')];
-                };
-
-                const rca = parseRcaResult(incident?.rca_result);
-                const parsed = rca.parsed || {};
-                const summaryText =
-                    parsed.executive_summary ||
-                    parsed.summary ||
-                    parsed.root_cause ||
-                    parsed.analysis ||
-                    parsed.findings ||
-                    rca.raw;
-
-                const actions = normalizeList(
-                    parsed.suggested_actions ||
-                    parsed.recommendations ||
-                    parsed.next_steps ||
-                    parsed.remediation
-                );
-
-                const evidence = parsed.evidence || {};
-                const evidenceLines = normalizeList(evidence);
-
-                // Header
-                doc.setFillColor(25, 33, 55);
-                doc.rect(0, 0, pageWidth, 28, 'F');
-
-                doc.setTextColor(255, 255, 255);
-                doc.setFontSize(17);
-                doc.setFont("helvetica", "bold");
-                doc.text("INCIDENT ANALYSIS BRIEF", margin, 18);
-                doc.setFontSize(9);
-                doc.setFont("helvetica", "normal");
-                doc.text("Automated triage summary — not a definitive RCA", margin, 24);
-
-                const status = safeText(incident?.status, 'open').toUpperCase();
-                const statusColor = status === 'CLOSED' ? [34, 197, 94] : [234, 88, 12];
-                addBadge(status, pageWidth - margin - 28, 18, statusColor);
-
-                y = 38;
-                addMetricCards([
-                    { label: 'AI Confidence', value: incident?.confidence_score ? `${Math.round(incident.confidence_score * 100)}%` : 'N/A' },
-                    { label: 'Priority', value: safeText(incident?.priority, 'P2') },
-                    { label: 'Severity', value: safeText(incident?.severity, 'Moderate') }
-                ]);
-
-                addSectionTitle("Incident Snapshot");
-                addKeyValueRows([
-                    ["Incident ID", incident?.id],
-                    ["Status", incident?.status],
-                    ["Service", incident?.service],
-                    ["Alert", incident?.alert_name],
-                    ["Detected At", incident?.timestamp ? new Date(incident.timestamp).toLocaleString() : ''],
-                    ["Closed At", incident?.closed_at ? new Date(incident.closed_at).toLocaleString() : '']
-                ]);
-
-                addSectionTitle("Alert Context");
-                const alertPayload = incident?.alert_payload || {};
-                const labels = alertPayload.labels || {};
-                const annotations = alertPayload.annotations || {};
-                addKeyValueRows([
-                    ["Summary", annotations.summary],
-                    ["Description", annotations.description],
-                    ["Region", labels.region],
-                    ["Account", labels.account],
-                    ["Cluster", labels.cluster],
-                    ["Resource", labels.resource]
-                ]);
-
-                addSectionTitle("Automated Findings");
-                addParagraph(summaryText);
-
-                if (evidenceLines.length > 0) {
-                    addSectionTitle("Evidence Highlights");
-                    addBulletList(evidenceLines.slice(0, 8));
-                }
-
-                if (actions.length > 0) {
-                    addSectionTitle("Recommended Actions");
-                    addBulletList(actions.slice(0, 10));
-                } else {
-                    addSectionTitle("Recommended Actions");
-                    addBulletList([
-                        "Verify alert conditions and current service health.",
-                        "Review recent deployments or configuration changes.",
-                        "Inspect CloudWatch logs for the impacted ECS service.",
-                        "Confirm downstream dependencies and resource saturation."
-                    ]);
-                }
-
-                addSectionTitle("Notes & Assumptions");
-                addParagraph(
-                    "This report is generated automatically based on the alert payload and available telemetry. " +
-                    "It is intended for triage and may not represent the final root cause."
-                );
-
-                const pageCount = doc.getNumberOfPages();
-                for (let i = 1; i <= pageCount; i++) {
-                    doc.setPage(i);
-                    doc.setFontSize(8);
-                    doc.setTextColor(140, 140, 140);
-                    doc.text(
-                        `Generated by RCA AI Platform | Page ${i} of ${pageCount}`,
-                        pageWidth - margin,
-                        pageHeight - 8,
-                        { align: 'right' }
-                    );
-                }
-
-                doc.save(`Incident-Brief-${incidentId}.pdf`);
-                showNotification('Download Started', 'Incident analysis brief generated', 'success');
-            }
-        } catch (error) {
-            console.error('PDF generation failed:', error);
-            showNotification('Error', 'Failed to generate PDF report', 'error');
-        }
-    };
 
     const showNotification = (title, message, type) => {
         setNotification({ title, message, type });
         setTimeout(() => setNotification(null), 3000);
     };
 
-    const filteredIncidents = incidents.filter(inc => {
-        const matchesSearch = inc.alert_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            inc.id?.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesStatus = statusFilter === 'all' || inc.status === statusFilter;
-        return matchesSearch && matchesStatus;
-    });
-
-    const getStatusIcon = (status) => {
-        switch (status?.toLowerCase()) {
-            case 'open': return <Clock size={16} className="status-icon open" />;
-            case 'closed': return <CheckCircle size={16} className="status-icon closed" />;
-            default: return <AlertTriangle size={16} className="status-icon" />;
-        }
+    const handleSendAlert = async (e, id) => {
+        e.stopPropagation();
+        try {
+            await fetch(`${BACKEND_URL}/api/incidents/${id}/send-alert`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...authHeaders },
+                body: JSON.stringify({ user: `${user.firstName} ${user.lastName}` }),
+            });
+            showNotification('Sent', 'Alert broadcasted to all channels', 'success');
+        } catch { showNotification('Error', 'Failed to send alert', 'error'); }
     };
 
-    const stats = {
+    const filtered = incidents.filter(i => {
+        const q = searchTerm.toLowerCase();
+        const matchSearch = !q || i.alert_name?.toLowerCase().includes(q) || i.id?.toLowerCase().includes(q) || i.service?.toLowerCase().includes(q);
+        const matchStatus = statusFilter === 'all' || i.status === statusFilter;
+        return matchSearch && matchStatus;
+    });
+
+    const totals = {
         open: incidents.filter(i => i.status === 'open').length,
         closed: incidents.filter(i => i.status === 'closed').length,
-        critical: incidents.filter(i => i.priority === 'P0' || i.priority === 'critical').length,
-        avgConfidence: incidents.length > 0
-            ? Math.round((incidents.reduce((acc, curr) => acc + (curr.confidence_score || 0), 0) / incidents.length) * 100)
-            : 0
+        critical: incidents.filter(i => ['P0', 'critical'].includes(i.priority)).length,
+        avgConf: incidents.length ? Math.round((incidents.reduce((a, c) => a + (c.confidence_score || 0), 0) / incidents.length) * 100) : 0,
     };
 
     return (
-        <div className="reports-manager">
-            <header className="reports-header">
-                <div className="header-title">
-                    <FileText className="header-icon" />
-                    <h1>Incident Reports Center</h1>
+        <div style={S.root}>
+            {/* ── Header ── */}
+            <header style={S.header}>
+                <div style={S.headerLeft}>
+                    <div style={S.headerIcon}><FileText size={18} color="#818cf8" /></div>
+                    <div>
+                        <h1 style={S.headerTitle}>Reports Center</h1>
+                        <p style={S.headerSub}>AI-generated incident analysis</p>
+                    </div>
                 </div>
-                <div className="header-controls">
-                    <div className="search-box">
-                        <Search size={18} />
-                        <input
-                            type="text"
-                            placeholder="Search by ID or Name..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                        />
+                <div style={S.controls}>
+                    <div style={S.searchBox}>
+                        <Search size={13} color="#64748b" />
+                        <input style={S.searchInput} placeholder="Search incidents…" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
                     </div>
-                    <div className="premium-filter-group">
-                        <div className="premium-filter-box">
-                            <Filter size={18} />
-                            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                                <option value="all">All Status</option>
-                                <option value="open">Open</option>
-                                <option value="closed">Closed</option>
-                            </select>
-                        </div>
-                        <div className="premium-filter-box">
-                            <Calendar size={18} />
-                            <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)}>
-                                <option value="all">All Time</option>
-                                <option value="hour">Last Hour</option>
-                                <option value="day">Last 24 Hours</option>
-                                <option value="week">Last 7 Days</option>
-                                <option value="month">Last 30 Days</option>
-                            </select>
-                        </div>
-                    </div>
+                    <select style={S.select} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                        <option value="all">All Status</option>
+                        <option value="open">Open</option>
+                        <option value="closed">Closed</option>
+                    </select>
+                    <select style={S.select} value={timeFilter} onChange={e => setTimeFilter(e.target.value)}>
+                        <option value="all">All Time</option>
+                        <option value="hour">Last Hour</option>
+                        <option value="day">Last 24h</option>
+                        <option value="week">Last 7 Days</option>
+                        <option value="month">Last 30 Days</option>
+                    </select>
                 </div>
             </header>
 
+            {/* ── Stats bar ── */}
+            <div style={S.statsBar}>
+                {[
+                    { label: 'Open', value: totals.open, color: '#fb923c', icon: Clock },
+                    { label: 'Resolved', value: totals.closed, color: '#4ade80', icon: CheckCircle },
+                    { label: 'Critical', value: totals.critical, color: '#f87171', icon: AlertTriangle },
+                    { label: 'Avg Confidence', value: `${totals.avgConf}%`, color: totals.avgConf >= 70 ? '#4ade80' : '#facc15', icon: Shield },
+                ].map(({ label, value, color, icon: Icon }) => (
+                    <div key={label} style={S.statPill}>
+                        <Icon size={13} color={color} />
+                        <span style={{ ...S.statVal, color }}>{value}</span>
+                        <span style={S.statLbl}>{label}</span>
+                    </div>
+                ))}
+            </div>
+
+            {/* ── Cards grid ── */}
             {loading ? (
-                <div className="reports-loading">
-                    <div className="spinner"></div>
-                    <p>Fetching AI generated reports...</p>
+                <div style={S.loadingState}>
+                    <div style={S.spinner} />
+                    <span style={{ color: '#64748b', fontSize: 13 }}>Loading reports…</span>
+                </div>
+            ) : filtered.length === 0 ? (
+                <div style={S.loadingState}>
+                    <FileText size={32} color="#334155" />
+                    <span style={{ color: '#64748b', fontSize: 13 }}>No incidents match your filters</span>
                 </div>
             ) : (
-                <div className="reports-grid">
-                    {filteredIncidents.map(inc => (
+                <div style={S.grid}>
+                    {filtered.map(inc => (
                         <div
                             key={inc.id}
-                            className={`report-card ${selectedIncident?.id === inc.id ? 'active' : ''}`}
-                            onClick={() => setSelectedIncident(inc)}
+                            style={{ ...S.card, ...(selected?.id === inc.id ? S.cardActive : {}) }}
+                            onClick={() => setSelected(inc)}
                         >
-                            <div className="card-top">
-                                <div className="card-id" title={inc.id}>#{inc.id}</div>
-                                <div className={`card-status ${inc.status}`}>
-                                    {getStatusIcon(inc.status)}
-                                    {inc.status}
-                                </div>
+                            <div style={S.cardTop}>
+                                <span style={S.cardId}>#{inc.id?.slice(0, 8)}</span>
+                                <StatusChip status={inc.status} />
                             </div>
-                            <h3 className="card-name">{inc.alert_name}</h3>
-                            <div className="card-footer">
-                                <div className="confidence-score">
-                                    <Shield size={14} />
-                                    <span>
-                                        {inc.confidence_score > 0
-                                            ? `AI Confidence: ${Math.round(inc.confidence_score * 100)}%`
-                                            : "AI Analysis Failed"}
-                                    </span>
+                            <h3 style={S.cardName}>{inc.alert_name}</h3>
+                            <div style={S.cardService}>
+                                <Server size={11} color="#475569" />
+                                <span style={{ color: '#475569', fontSize: 11 }}>{inc.service}</span>
+                            </div>
+                            <div style={S.cardFooter}>
+                                <div style={S.cardConf}>
+                                    <Shield size={11} color="#6366f1" />
+                                    <span style={{ fontSize: 11, color: '#64748b' }}>{Math.round((inc.confidence_score || 0) * 100)}% confidence</span>
                                 </div>
-                                <ChevronRight size={20} className="card-arrow" />
+                                <ChevronRight size={15} color="#334155" />
                             </div>
                         </div>
                     ))}
                 </div>
             )}
 
-            {selectedIncident && (
-                <div className="report-detail-overlay" onClick={() => setSelectedIncident(null)}>
-                    <div className="report-detail-modal" onClick={e => e.stopPropagation()}>
-                        <button className="close-modal" onClick={() => setSelectedIncident(null)}>
-                            <X size={24} />
-                        </button>
+            {/* ── Detail modal ── */}
+            {selected && (
+                <div style={S.overlay} onClick={() => setSelected(null)}>
+                    <div style={S.modal} onClick={e => e.stopPropagation()}>
+                        <button style={S.closeBtn} onClick={() => setSelected(null)}><X size={18} /></button>
 
-                        <div className="modal-header">
-                            <div className="modal-badge">Incident Analysis View</div>
-                            <h2>{selectedIncident.alert_name}</h2>
-                            <p className="modal-incident-id">Incident Reference: {selectedIncident.id}</p>
+                        {/* Modal header */}
+                        <div style={S.modalHeader}>
+                            <div style={S.modalBadgeRow}>
+                                <span style={S.modalBadge}>Incident Analysis</span>
+                                <StatusChip status={selected.status} />
+                                <SeverityBadge severity={selected.severity} />
+                            </div>
+                            <h2 style={S.modalTitle}>{selected.alert_name}</h2>
+                            <p style={S.modalId}>
+                                <Hash size={11} style={{ marginRight: 3 }} />
+                                {selected.id}
+                            </p>
                         </div>
 
-                        <div className="modal-body">
-                            <div className="info-grid">
-                                <div className="info-item">
-                                    <label>Current Status</label>
-                                    <div className={`status-pill ${selectedIncident.status}`}>
-                                        {getStatusIcon(selectedIncident.status)}
-                                        {selectedIncident.status?.toUpperCase()}
-                                    </div>
-                                </div>
-                                <div className="info-item">
-                                    <label>AI Engine Confidence</label>
-                                    <div className="confidence-track-modal">
-                                        <div className="confidence-track-modal-bg">
-                                            <div
-                                                className="confidence-fill-modal"
-                                                style={{
-                                                    width: `${(selectedIncident.confidence_score || 0) * 100}%`,
-                                                    backgroundColor: (selectedIncident.confidence_score || 0) * 100 > 70 ? 'var(--accent-green)' : 'var(--accent-red)',
-                                                    background: (selectedIncident.confidence_score || 0) * 100 > 70 ? 'var(--accent-green)' : 'var(--accent-red)'
-                                                }}
-                                            ></div>
-                                        </div>
-                                        <span
-                                            style={{ color: (selectedIncident.confidence_score || 0) * 100 > 70 ? 'var(--accent-green)' : 'var(--accent-red)' }}
-                                        >
-                                            {(selectedIncident.confidence_score || 0) > 0
-                                                ? `${Math.round(selectedIncident.confidence_score * 100)}%`
-                                                : "N/A (AI Failure)"}
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="info-item">
-                                    <label>Service Impacted</label>
-                                    <div className="service-name">{selectedIncident.service}</div>
-                                </div>
-                                <div className="info-item">
-                                    <label>Detected At</label>
-                                    <div className="timestamp">{new Date(selectedIncident.timestamp).toLocaleString()}</div>
-                                </div>
+                        {/* Info grid */}
+                        <div style={S.infoGrid}>
+                            <div style={S.infoCell}>
+                                <span style={S.infoLabel}>Service</span>
+                                <span style={S.infoValue}>{selected.service}</span>
                             </div>
-
-                            <div className="rca-summary">
-                                <h3>Root Cause Analysis Findings</h3>
-                                <p>{selectedIncident.rca_result}</p>
+                            <div style={S.infoCell}>
+                                <span style={S.infoLabel}>Priority</span>
+                                <span style={S.infoValue}>{selected.priority || 'P2'}</span>
+                            </div>
+                            <div style={S.infoCell}>
+                                <span style={S.infoLabel}>Detected</span>
+                                <span style={S.infoValue}>{new Date(selected.timestamp).toLocaleString()}</span>
+                            </div>
+                            <div style={S.infoCell}>
+                                <span style={S.infoLabel}>AI Confidence</span>
+                                <ConfidenceBar score={selected.confidence_score} />
                             </div>
                         </div>
 
-                        <div className="modal-actions">
+                        {/* RCA findings */}
+                        <div style={S.rcaSection}>
+                            <div style={S.rcaHeader}>
+                                <Activity size={14} color="#6366f1" />
+                                <span style={S.rcaSectionTitle}>Root Cause Analysis Findings</span>
+                            </div>
+                            <div style={S.rcaBody}>
+                                {typeof selected.rca_result === 'string'
+                                    ? selected.rca_result
+                                    : JSON.stringify(selected.rca_result, null, 2)
+                                }
+                            </div>
+                        </div>
+
+                        {/* Actions */}
+                        <div style={S.modalFooter}>
                             {isAdmin && (
-                                <button className="action-btn alert" onClick={(e) => handleSendAlert(e, selectedIncident.id)}>
-                                    <Send size={18} />
-                                    Send Alert
+                                <button style={S.actionBtn} onClick={(e) => handleSendAlert(e, selected.id)}>
+                                    <Send size={14} /> Send Alert
                                 </button>
                             )}
-                            <button className="action-btn download" onClick={() => handleDownloadReport(selectedIncident.id)}>
-                                <Download size={18} />
-                                Download Incident Report
+                            <button style={S.downloadBtn} onClick={() => {
+                                generatePDF(selected);
+                                showNotification('Downloading', 'PDF report generated', 'success');
+                            }}>
+                                <Download size={14} /> Download PDF Report
                             </button>
                         </div>
                     </div>
                 </div>
             )}
 
+            {/* Toast */}
             {notification && (
-                <div className={`notification ${notification.type}`}>
-                    <div className="notif-content">
-                        <strong>{notification.title}:</strong> {notification.message}
-                    </div>
+                <div style={{ ...S.toast, ...(notification.type === 'success' ? S.toastSuccess : S.toastError) }}>
+                    {notification.type === 'success' ? <CheckCircle size={14} /> : <AlertCircle size={14} />}
+                    <span><strong>{notification.title}:</strong> {notification.message}</span>
                 </div>
             )}
         </div>
     );
+};
+
+// ─── Styles ────────────────────────────────────────────────────────────────────
+const S = {
+    root: { display: 'flex', flexDirection: 'column', height: '100%', background: '#080c12', color: '#e2e8f0', fontFamily: "'DM Sans', 'Helvetica Neue', sans-serif", overflow: 'hidden' },
+    header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 28px', borderBottom: '1px solid rgba(255,255,255,0.05)', flexShrink: 0 },
+    headerLeft: { display: 'flex', alignItems: 'center', gap: 14 },
+    headerIcon: { width: 40, height: 40, borderRadius: 10, background: 'rgba(99,102,241,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+    headerTitle: { fontSize: 17, fontWeight: 700, color: '#f1f5f9', margin: 0, letterSpacing: '-0.3px' },
+    headerSub: { fontSize: 12, color: '#475569', margin: '2px 0 0' },
+    controls: { display: 'flex', gap: 8, alignItems: 'center' },
+    searchBox: { display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 9, padding: '7px 12px' },
+    searchInput: { background: 'none', border: 'none', outline: 'none', color: '#e2e8f0', fontSize: 13, width: 180 },
+    select: { background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 9, padding: '7px 10px', color: '#94a3b8', fontSize: 12, cursor: 'pointer' },
+    // Stats bar
+    statsBar: { display: 'flex', gap: 12, padding: '14px 28px', borderBottom: '1px solid rgba(255,255,255,0.05)', flexShrink: 0 },
+    statPill: { display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 99 },
+    statVal: { fontSize: 14, fontWeight: 700 },
+    statLbl: { fontSize: 11, color: '#475569' },
+    // Grid
+    loadingState: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 },
+    spinner: { width: 24, height: 24, borderRadius: '50%', border: '2px solid rgba(99,102,241,0.2)', borderTopColor: '#6366f1' },
+    grid: { flex: 1, overflowY: 'auto', padding: '20px 28px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14, alignContent: 'start' },
+    card: { background: '#0c1118', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 14, padding: '16px', cursor: 'pointer', transition: 'border-color 0.15s, transform 0.15s' },
+    cardActive: { borderColor: '#6366f1', background: 'rgba(99,102,241,0.05)' },
+    cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+    cardId: { fontSize: 10, color: '#475569', fontFamily: 'monospace' },
+    cardName: { fontSize: 14, fontWeight: 600, color: '#e2e8f0', margin: '0 0 6px', lineHeight: 1.35 },
+    cardService: { display: 'flex', alignItems: 'center', gap: 5, marginBottom: 12 },
+    cardFooter: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.05)' },
+    cardConf: { display: 'flex', alignItems: 'center', gap: 5 },
+    badge: { display: 'inline-flex', alignItems: 'center', fontSize: 10, fontWeight: 600, padding: '2px 7px', borderRadius: 99 },
+    // Modal
+    overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(6px)', zIndex: 9000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 },
+    modal: { background: '#0c1118', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 18, width: '100%', maxWidth: 680, maxHeight: '90vh', overflowY: 'auto', position: 'relative', padding: '28px' },
+    closeBtn: { position: 'absolute', top: 18, right: 18, background: 'rgba(255,255,255,0.05)', border: 'none', color: '#94a3b8', cursor: 'pointer', borderRadius: 8, padding: 7, display: 'flex' },
+    modalHeader: { marginBottom: 20 },
+    modalBadgeRow: { display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap' },
+    modalBadge: { fontSize: 10, fontWeight: 600, color: '#6366f1', background: 'rgba(99,102,241,0.1)', padding: '2px 8px', borderRadius: 99 },
+    modalTitle: { fontSize: 20, fontWeight: 700, color: '#f1f5f9', margin: '0 0 5px', letterSpacing: '-0.3px' },
+    modalId: { display: 'flex', alignItems: 'center', fontSize: 11, color: '#475569', fontFamily: 'monospace', margin: 0 },
+    infoGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 },
+    infoCell: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 10, padding: '12px 14px' },
+    infoLabel: { display: 'block', fontSize: 10, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 },
+    infoValue: { fontSize: 13, fontWeight: 600, color: '#cbd5e1' },
+    confWrap: { display: 'flex', alignItems: 'center', gap: 8 },
+    confBar: { flex: 1, height: 5, borderRadius: 99, overflow: 'hidden' },
+    confFill: { height: '100%', borderRadius: 99, transition: 'width 0.5s ease' },
+    rcaSection: { background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 12, padding: '16px', marginBottom: 20 },
+    rcaHeader: { display: 'flex', alignItems: 'center', gap: 7, marginBottom: 12 },
+    rcaSectionTitle: { fontSize: 12, fontWeight: 600, color: '#94a3b8' },
+    rcaBody: { fontSize: 13, color: '#94a3b8', lineHeight: 1.65, whiteSpace: 'pre-wrap', maxHeight: 240, overflowY: 'auto' },
+    modalFooter: { display: 'flex', gap: 10, justifyContent: 'flex-end' },
+    actionBtn: { display: 'flex', alignItems: 'center', gap: 7, background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.2)', color: '#818cf8', padding: '9px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' },
+    downloadBtn: { display: 'flex', alignItems: 'center', gap: 7, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', border: 'none', color: '#fff', padding: '9px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' },
+    toast: { position: 'fixed', bottom: 24, right: 24, zIndex: 9999, display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', borderRadius: 12, fontSize: 13, fontWeight: 500, boxShadow: '0 8px 32px rgba(0,0,0,0.4)' },
+    toastSuccess: { background: '#0f2318', border: '1px solid rgba(74,222,128,0.3)', color: '#4ade80' },
+    toastError: { background: '#220d0d', border: '1px solid rgba(248,113,113,0.3)', color: '#f87171' },
 };
 
 export default ReportsManager;
