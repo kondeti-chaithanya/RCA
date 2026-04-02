@@ -87,49 +87,255 @@ const ReportsManager = ({ user, initialIncidentId }) => {
             });
             const data = await response.json();
             if (data.status === 'success') {
-                const doc = new jsPDF();
+                const doc = new jsPDF({ unit: 'mm', format: 'a4' });
                 const incident = incidents.find(i => i.id === incidentId) || selectedIncident;
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const pageHeight = doc.internal.pageSize.getHeight();
+                const margin = 16;
+                const contentWidth = pageWidth - margin * 2;
+                let y = 18;
 
-                // PDF Styling & Header
-                doc.setFillColor(99, 102, 241); // Indigo color
-                doc.rect(0, 0, 210, 40, 'F');
+                const safeText = (val, fallback = 'N/A') => {
+                    if (val === null || val === undefined) return fallback;
+                    const str = String(val).trim();
+                    return str.length ? str : fallback;
+                };
+
+                const addPageIfNeeded = (neededHeight) => {
+                    if (y + neededHeight > pageHeight - margin) {
+                        doc.addPage();
+                        y = margin;
+                    }
+                };
+
+                const addSectionTitle = (title) => {
+                    addPageIfNeeded(12);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(12);
+                    doc.setTextColor(30, 30, 30);
+                    doc.text(title, margin, y);
+                    y += 6;
+                    doc.setDrawColor(220, 220, 220);
+                    doc.line(margin, y, pageWidth - margin, y);
+                    y += 6;
+                };
+
+                const addParagraph = (text, fontSize = 10) => {
+                    const normalized = safeText(text, '');
+                    if (!normalized) return;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(fontSize);
+                    doc.setTextColor(60, 60, 60);
+                    const lines = doc.splitTextToSize(normalized, contentWidth);
+                    addPageIfNeeded(lines.length * 5 + 4);
+                    doc.text(lines, margin, y);
+                    y += lines.length * 5 + 4;
+                };
+
+                const addKeyValueRows = (rows) => {
+                    rows.forEach(([label, value]) => {
+                        const text = `${label}: ${safeText(value)}`;
+                        const lines = doc.splitTextToSize(text, contentWidth);
+                        addPageIfNeeded(lines.length * 5 + 2);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(10);
+                        doc.setTextColor(60, 60, 60);
+                        doc.text(lines, margin, y);
+                        y += lines.length * 5 + 2;
+                    });
+                    y += 2;
+                };
+
+                const addBulletList = (items) => {
+                    if (!items || items.length === 0) return;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(10);
+                    doc.setTextColor(60, 60, 60);
+                    items.forEach((item) => {
+                        const line = `- ${safeText(item, '')}`;
+                        const lines = doc.splitTextToSize(line, contentWidth);
+                        addPageIfNeeded(lines.length * 5 + 2);
+                        doc.text(lines, margin, y);
+                        y += lines.length * 5 + 2;
+                    });
+                    y += 2;
+                };
+
+                const addBadge = (label, x, yPos, bg, fg = [255, 255, 255]) => {
+                    const text = safeText(label, 'N/A').toUpperCase();
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(9);
+                    const paddingX = 2;
+                    const height = 6;
+                    const width = doc.getTextWidth(text) + paddingX * 2;
+                    doc.setFillColor(bg[0], bg[1], bg[2]);
+                    doc.rect(x, yPos - height + 2, width, height, 'F');
+                    doc.setTextColor(fg[0], fg[1], fg[2]);
+                    doc.text(text, x + paddingX, yPos);
+                };
+
+                const addMetricCards = (cards) => {
+                    const gap = 4;
+                    const cardWidth = (contentWidth - gap * 2) / 3;
+                    const cardHeight = 16;
+                    addPageIfNeeded(cardHeight + 6);
+                    let x = margin;
+                    cards.forEach((card) => {
+                        doc.setFillColor(245, 247, 250);
+                        doc.setDrawColor(225, 228, 234);
+                        doc.rect(x, y, cardWidth, cardHeight, 'F');
+                        doc.rect(x, y, cardWidth, cardHeight);
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(8);
+                        doc.setTextColor(100, 100, 100);
+                        doc.text(card.label, x + 4, y + 6);
+                        doc.setFont('helvetica', 'bold');
+                        doc.setFontSize(12);
+                        doc.setTextColor(25, 30, 40);
+                        doc.text(card.value, x + 4, y + 13);
+                        x += cardWidth + gap;
+                    });
+                    y += cardHeight + 8;
+                };
+
+                const parseRcaResult = (value) => {
+                    if (!value) return { raw: '' };
+                    if (typeof value === 'object') return { parsed: value, raw: JSON.stringify(value) };
+                    const text = String(value).trim();
+                    if (text.startsWith('{') && text.endsWith('}')) {
+                        try {
+                            const parsed = JSON.parse(text);
+                            return { parsed, raw: text };
+                        } catch {
+                            return { raw: text };
+                        }
+                    }
+                    return { raw: text };
+                };
+
+                const normalizeList = (value) => {
+                    if (!value) return [];
+                    if (Array.isArray(value)) return value.map(v => safeText(v, '')).filter(Boolean);
+                    if (typeof value === 'string') {
+                        return value
+                            .split(/\n|•|-\s+/)
+                            .map(v => v.trim())
+                            .filter(Boolean);
+                    }
+                    if (typeof value === 'object') {
+                        return Object.entries(value).map(([k, v]) => `${k}: ${safeText(v, '')}`);
+                    }
+                    return [safeText(value, '')];
+                };
+
+                const rca = parseRcaResult(incident?.rca_result);
+                const parsed = rca.parsed || {};
+                const summaryText =
+                    parsed.executive_summary ||
+                    parsed.summary ||
+                    parsed.root_cause ||
+                    parsed.analysis ||
+                    parsed.findings ||
+                    rca.raw;
+
+                const actions = normalizeList(
+                    parsed.suggested_actions ||
+                    parsed.recommendations ||
+                    parsed.next_steps ||
+                    parsed.remediation
+                );
+
+                const evidence = parsed.evidence || {};
+                const evidenceLines = normalizeList(evidence);
+
+                // Header
+                doc.setFillColor(25, 33, 55);
+                doc.rect(0, 0, pageWidth, 28, 'F');
 
                 doc.setTextColor(255, 255, 255);
-                doc.setFontSize(22);
+                doc.setFontSize(17);
                 doc.setFont("helvetica", "bold");
-                doc.text("ROOT CAUSE ANALYSIS REPORT", 20, 25);
-
-                // Metadata Section
-                doc.setTextColor(50, 50, 50);
-                doc.setFontSize(10);
-                doc.setFont("helvetica", "normal");
-                doc.text(`Incident ID: ${incident.id}`, 20, 55);
-                doc.text(`Service: ${incident.service}`, 20, 62);
-                doc.text(`Alert: ${incident.alert_name}`, 20, 69);
-                doc.text(`Timestamp: ${new Date(incident.timestamp).toLocaleString()}`, 20, 76);
-                doc.text(`Confidence: ${Math.round((incident.confidence_score || 0) * 100)}%`, 20, 83);
-
-                // Divider
-                doc.setDrawColor(200, 200, 200);
-                doc.line(20, 90, 190, 90);
-
-                // Findings Section
-                doc.setFontSize(14);
-                doc.setFont("helvetica", "bold");
-                doc.text("EXECUTIVE SUMMARY", 20, 105);
-
-                doc.setFontSize(11);
-                doc.setFont("helvetica", "normal");
-                const splitText = doc.splitTextToSize(incident.rca_result, 170);
-                doc.text(splitText, 20, 115);
-
-                // Footer
+                doc.text("INCIDENT ANALYSIS BRIEF", margin, 18);
                 doc.setFontSize(9);
-                doc.setTextColor(150, 150, 150);
-                doc.text("Generated by RCA AI Platform", 105, 285, { align: "center" });
+                doc.setFont("helvetica", "normal");
+                doc.text("Automated triage summary — not a definitive RCA", margin, 24);
 
-                doc.save(`RCA-Report-${incidentId}.pdf`);
-                showNotification('Download Started', 'Professional PDF generated', 'success');
+                const status = safeText(incident?.status, 'open').toUpperCase();
+                const statusColor = status === 'CLOSED' ? [34, 197, 94] : [234, 88, 12];
+                addBadge(status, pageWidth - margin - 28, 18, statusColor);
+
+                y = 38;
+                addMetricCards([
+                    { label: 'AI Confidence', value: incident?.confidence_score ? `${Math.round(incident.confidence_score * 100)}%` : 'N/A' },
+                    { label: 'Priority', value: safeText(incident?.priority, 'P2') },
+                    { label: 'Severity', value: safeText(incident?.severity, 'Moderate') }
+                ]);
+
+                addSectionTitle("Incident Snapshot");
+                addKeyValueRows([
+                    ["Incident ID", incident?.id],
+                    ["Status", incident?.status],
+                    ["Service", incident?.service],
+                    ["Alert", incident?.alert_name],
+                    ["Detected At", incident?.timestamp ? new Date(incident.timestamp).toLocaleString() : ''],
+                    ["Closed At", incident?.closed_at ? new Date(incident.closed_at).toLocaleString() : '']
+                ]);
+
+                addSectionTitle("Alert Context");
+                const alertPayload = incident?.alert_payload || {};
+                const labels = alertPayload.labels || {};
+                const annotations = alertPayload.annotations || {};
+                addKeyValueRows([
+                    ["Summary", annotations.summary],
+                    ["Description", annotations.description],
+                    ["Region", labels.region],
+                    ["Account", labels.account],
+                    ["Cluster", labels.cluster],
+                    ["Resource", labels.resource]
+                ]);
+
+                addSectionTitle("Automated Findings");
+                addParagraph(summaryText);
+
+                if (evidenceLines.length > 0) {
+                    addSectionTitle("Evidence Highlights");
+                    addBulletList(evidenceLines.slice(0, 8));
+                }
+
+                if (actions.length > 0) {
+                    addSectionTitle("Recommended Actions");
+                    addBulletList(actions.slice(0, 10));
+                } else {
+                    addSectionTitle("Recommended Actions");
+                    addBulletList([
+                        "Verify alert conditions and current service health.",
+                        "Review recent deployments or configuration changes.",
+                        "Inspect CloudWatch logs for the impacted ECS service.",
+                        "Confirm downstream dependencies and resource saturation."
+                    ]);
+                }
+
+                addSectionTitle("Notes & Assumptions");
+                addParagraph(
+                    "This report is generated automatically based on the alert payload and available telemetry. " +
+                    "It is intended for triage and may not represent the final root cause."
+                );
+
+                const pageCount = doc.getNumberOfPages();
+                for (let i = 1; i <= pageCount; i++) {
+                    doc.setPage(i);
+                    doc.setFontSize(8);
+                    doc.setTextColor(140, 140, 140);
+                    doc.text(
+                        `Generated by RCA AI Platform | Page ${i} of ${pageCount}`,
+                        pageWidth - margin,
+                        pageHeight - 8,
+                        { align: 'right' }
+                    );
+                }
+
+                doc.save(`Incident-Brief-${incidentId}.pdf`);
+                showNotification('Download Started', 'Incident analysis brief generated', 'success');
             }
         } catch (error) {
             console.error('PDF generation failed:', error);
@@ -251,7 +457,7 @@ const ReportsManager = ({ user, initialIncidentId }) => {
                         </button>
 
                         <div className="modal-header">
-                            <div className="modal-badge">Detailed RCA View</div>
+                            <div className="modal-badge">Incident Analysis View</div>
                             <h2>{selectedIncident.alert_name}</h2>
                             <p className="modal-incident-id">Incident Reference: {selectedIncident.id}</p>
                         </div>
@@ -312,7 +518,7 @@ const ReportsManager = ({ user, initialIncidentId }) => {
                             )}
                             <button className="action-btn download" onClick={() => handleDownloadReport(selectedIncident.id)}>
                                 <Download size={18} />
-                                Download RCA Report
+                                Download Incident Report
                             </button>
                         </div>
                     </div>

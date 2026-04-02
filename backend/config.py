@@ -56,6 +56,8 @@ class AWSConfig(BaseModel):
     access_key_id: Optional[str] = Field(None, description="AWS access key ID")
     secret_access_key: Optional[str] = Field(None, description="AWS secret access key")
     webhook_secret: Optional[str] = Field(None, description="Secret token to validate incoming AWS SNS/CloudWatch webhooks")
+    log_group: Optional[str] = Field(None, description="CloudWatch Logs group name for ECS services")
+    log_group_prefix: Optional[str] = Field(None, description="Prefix for CloudWatch Logs groups (e.g. /ecs)")
 
 
 

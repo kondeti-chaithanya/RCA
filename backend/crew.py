@@ -580,15 +580,17 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         )
 
         # Task 4: Kubernetes Analysis (Conditional)
-        kubernetes_task = Task(
-            description="""
-            If the planning task identifies cluster or pod issues, check Kubernetes pod status and events.
-            Identify restarts, CrashLoopBackOffs, or OOMKilled events.
-            """,
-            agent=self.kubernetes_agent,
-            expected_output="Kubernetes evidence summary from cluster inspection",
-            context=[planning_task]
-        )
+        kubernetes_task = None
+        if self.kubernetes_tools:
+            kubernetes_task = Task(
+                description="""
+                If the planning task identifies cluster or pod issues, check Kubernetes pod status and events.
+                Identify restarts, CrashLoopBackOffs, or OOMKilled events.
+                """,
+                agent=self.kubernetes_agent,
+                expected_output="Kubernetes evidence summary from cluster inspection",
+                context=[planning_task]
+            )
 
         # Task 5: Trace Analysis (Conditional)
         trace_task = Task(
@@ -603,6 +605,10 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         )
         
         # Task 6: Log Analysis
+        log_context = [question_task, planning_task, metrics_task, trace_task]
+        if kubernetes_task:
+            log_context.append(kubernetes_task)
+
         log_task = Task(
             description=f"""
             Analyze logs to extract code paths, line numbers, and function names.
@@ -610,7 +616,7 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
             """,
             agent=self.log_agent_agent,
             expected_output="Structured JSON with log analysis and code analysis decision",
-            context=[question_task, planning_task, metrics_task, kubernetes_task, trace_task]
+            context=log_context
         )
         
         # Task 7: Code Analysis
@@ -624,6 +630,10 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
         )
         
         # Task 8: Root Cause Analysis (Final Synthesis)
+        root_context = [question_task, metrics_task, trace_task, log_task, code_task]
+        if kubernetes_task:
+            root_context.append(kubernetes_task)
+
         root_cause_task = Task(
             description="""
             Synthesize findings from Logs, Metrics, Kubernetes, Traces, and Code analysis.
@@ -631,8 +641,13 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
             """,
             agent=self.root_cause_agent_agent,
             expected_output="Structured JSON with root cause analysis, solutions, and flowcharts",
-            context=[question_task, metrics_task, kubernetes_task, trace_task, log_task, code_task]
+            context=root_context
         )
-        
-        return [question_task, planning_task, metrics_task, kubernetes_task, trace_task, log_task, code_task, root_cause_task]
+
+        tasks = [question_task, planning_task, metrics_task]
+        if kubernetes_task:
+            tasks.append(kubernetes_task)
+        tasks.append(trace_task)
+        tasks.extend([log_task, code_task, root_cause_task])
+        return tasks
  

@@ -274,6 +274,39 @@ class IncidentStorage:
             pass
         return None
 
+    def find_open_incident(self, alert_name: str, service: str, owner_email: str, org_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Find an open incident by alert name + service, scoped to Pool (Org) or User."""
+        collection = self._get_collection("incidents")
+        query = {"alert_name": alert_name, "service": service, "status": "open"}
+        if org_id:
+            query["org_id"] = org_id
+        else:
+            query["owner_email"] = owner_email
+
+        if collection is not None:
+            try:
+                return collection.find_one(query, sort=[("timestamp", -1)], projection={'_id': 0})
+            except Exception as e:
+                logger.error(f"Failed to fetch open incident from MongoDB: {str(e)}")
+
+        try:
+            if os.path.exists(self.local_storage):
+                with open(self.local_storage, 'r') as f:
+                    incidents = json.load(f)
+                    relevant = [
+                        i for i in incidents
+                        if i.get('alert_name') == alert_name
+                        and i.get('service') == service
+                        and i.get('status') == 'open'
+                        and (i.get('org_id') == org_id if org_id else i.get('owner_email') == owner_email)
+                    ]
+                    if relevant:
+                        relevant.sort(key=lambda x: x.get('timestamp', ''), reverse=True)
+                        return relevant[0]
+        except Exception:
+            pass
+        return None
+
     def get_incidents(self, owner_email: Optional[str] = None, org_id: Optional[str] = None, status: Optional[str] = None, time_filter: str = "all") -> List[Dict[str, Any]]:
         """Retrieves incidents filtered by organization Pool or individual owner."""
         incidents = self._get_all_incidents()

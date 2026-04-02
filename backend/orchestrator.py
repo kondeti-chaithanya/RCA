@@ -106,6 +106,18 @@ class InvestigationOrchestrator:
             logger.info(f"Test alert verified. Incident ID: {incident_id}")
             return incident_id
 
+        # Skip re-processing if an open incident already exists for this alert+service.
+        existing_incident = self.storage.find_open_incident(alert_name, service, owner_email, org_id)
+        if existing_incident:
+            existing_id = existing_incident.get("id")
+            logger.info(
+                "Skipping investigation for %s in %s: open incident already exists (%s).",
+                alert_name,
+                service,
+                existing_id
+            )
+            return existing_id
+
         # 1. Convert alert data to a structured question for the crew
         # Search for historical knowledge (scoped to Pool)
         historical_rca = self.storage.get_last_rca_by_name(alert_name, owner_email, org_id)

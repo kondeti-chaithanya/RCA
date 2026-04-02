@@ -334,6 +334,14 @@ def create_unified_log_tool(config: Dict[str, Any]):
     has_nr = bool(nr_config.get('api_key') and nr_config.get('account_id'))
     has_dd = bool(dd_config.get('api_key'))
 
+    def _normalize_prefix(prefix: str) -> str:
+        prefix = str(prefix).strip()
+        if not prefix:
+            return ""
+        if not prefix.startswith("/"):
+            prefix = "/" + prefix
+        return prefix.rstrip("/")
+
     @tool("fetch_logs")
     def fetch_logs(service_name: str, query: str = "", limit: int = 20) -> str:
         """
@@ -343,6 +351,20 @@ def create_unified_log_tool(config: Dict[str, Any]):
             query: Optional keywords or filters to refine the search.
             limit: Maximum number of log lines to return.
         """
+        def _candidate_log_groups(name: str) -> List[str]:
+            if not name:
+                return []
+            explicit = aws_config.get("log_group")
+            if explicit:
+                return [explicit]
+            prefix = aws_config.get("log_group_prefix")
+            if prefix:
+                normalized = _normalize_prefix(prefix)
+                return [f"{normalized}/{name}"]
+            if name.startswith("/"):
+                return [name]
+            return [f"/ecs/{name}", f"/aws/ecs/{name}", f"/aws/lambda/{name}"]
+
         # 1. Try New Relic first (often highest fidelity for logs)
         if has_nr:
             try:
@@ -369,9 +391,25 @@ def create_unified_log_tool(config: Dict[str, Any]):
             try:
                 from .enterprise_tools import create_cloudwatch_tools
                 cw_tools = create_cloudwatch_tools(aws_config)
-                # Call search_cloudwatch_logs (second tool in list)
-                # We assume log group name follows a pattern or matches service name
-                return cw_tools[1]._run(log_group=f"/aws/lambda/{service_name}", filter_pattern=query, limit=limit)
+                log_groups = _candidate_log_groups(service_name)
+                last_error = None
+                for log_group in log_groups:
+                    result = cw_tools[1]._run(log_group=log_group, filter_pattern=query, limit=limit)
+                    if isinstance(result, str):
+                        lower = result.lower()
+                        if "error searching cloudwatch logs" in lower and (
+                            "resourcenotfoundexception" in lower or "does not exist" in lower
+                        ):
+                            last_error = result
+                            continue
+                    return result
+                if log_groups:
+                    detail = f" Last error: {last_error}" if last_error else ""
+                    return (
+                        "CloudWatch fallback failed: log group not found for service "
+                        f"'{service_name}'. Tried: {', '.join(log_groups)}.{detail}"
+                    )
+                return "CloudWatch fallback failed: no log group candidates were available."
             except Exception as e:
                 return f"CloudWatch fallback failed: {e}. Also tried NR/DD but they were not configured or failed."
 

@@ -31,6 +31,9 @@ def create_prometheus_tools(config: Dict[str, Any]):
 
 def create_kubernetes_tools(config: Dict[str, Any]):
     kubeconfig = config.get('kubeconfig')
+    # Only enable Kubernetes tools when explicitly configured or running in-cluster.
+    if not kubeconfig and not os.getenv("KUBERNETES_SERVICE_HOST"):
+        return []
     
     @tool("get_pod_status")
     def get_pod_status(namespace: str, label_selector: str = "") -> str:
