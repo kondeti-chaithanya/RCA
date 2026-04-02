@@ -6,6 +6,12 @@ on:
       - main
       - feat/*
 
+permissions:
+  id-token: write
+  actions: read
+  contents: read
+  security-events: write
+
 env:
   AWS_REGION: us-east-1
 
