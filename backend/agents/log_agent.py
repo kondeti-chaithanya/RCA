@@ -175,6 +175,7 @@ class LogAgent:
                 - Prioritize the most recent error for analysis
                 - Be explicit about missing or uncertain data
                 - If logs exist but contain no errors, state this clearly in the reason field
+                - If the alert includes an AWS account ID, pass it as account_id when calling fetch_logs
                 """
             )
             return agent

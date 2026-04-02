@@ -343,27 +343,37 @@ def create_unified_log_tool(config: Dict[str, Any]):
         return prefix.rstrip("/")
 
     @tool("fetch_logs")
-    def fetch_logs(service_name: str, query: str = "", limit: int = 20) -> str:
+    def fetch_logs(service_name: str, query: str = "", limit: int = 20, account_id: str = "") -> str:
         """
         Dynamically fetch logs for a service from the active monitoring provider (AWS, New Relic, or Datadog).
         Args:
             service_name: The name of the service/entity to look up.
             query: Optional keywords or filters to refine the search.
             limit: Maximum number of log lines to return.
+            account_id: Optional AWS account ID (used for cross-account log access).
         """
+        effective_aws = aws_config
+        acct_map = aws_config.get("account_credentials") or {}
+        if account_id and isinstance(acct_map, dict) and account_id in acct_map:
+            acct_cfg = acct_map.get(account_id) or {}
+            # Merge with defaults so we keep log group/prefix fallbacks if not provided.
+            effective_aws = {**aws_config, **acct_cfg}
+
         def _candidate_log_groups(name: str) -> List[str]:
             if not name:
                 return []
-            explicit = aws_config.get("log_group")
+            explicit = effective_aws.get("log_group")
             if explicit:
                 return [explicit]
-            prefix = aws_config.get("log_group_prefix")
+            prefix = effective_aws.get("log_group_prefix")
             if prefix:
                 normalized = _normalize_prefix(prefix)
                 return [f"{normalized}/{name}"]
             if name.startswith("/"):
                 return [name]
             return [f"/ecs/{name}", f"/aws/ecs/{name}", f"/aws/lambda/{name}"]
+
+        has_aws_effective = bool(effective_aws.get("region"))
 
         # 1. Try New Relic first (often highest fidelity for logs)
         if has_nr:
@@ -387,10 +397,10 @@ def create_unified_log_tool(config: Dict[str, Any]):
                 logger.warning(f"Datadog log fetch failed, falling back: {e}")
 
         # 3. Try AWS CloudWatch
-        if has_aws:
+        if has_aws_effective:
             try:
                 from .enterprise_tools import create_cloudwatch_tools
-                cw_tools = create_cloudwatch_tools(aws_config)
+                cw_tools = create_cloudwatch_tools(effective_aws)
                 log_groups = _candidate_log_groups(service_name)
                 last_error = None
                 for log_group in log_groups:

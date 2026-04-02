@@ -4,6 +4,7 @@ from typing import List, Optional, Dict, Any, Union
 from pathlib import Path
 
 import yaml
+import json
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
@@ -58,6 +59,7 @@ class AWSConfig(BaseModel):
     webhook_secret: Optional[str] = Field(None, description="Secret token to validate incoming AWS SNS/CloudWatch webhooks")
     log_group: Optional[str] = Field(None, description="CloudWatch Logs group name for ECS services")
     log_group_prefix: Optional[str] = Field(None, description="Prefix for CloudWatch Logs groups (e.g. /ecs)")
+    account_credentials: Dict[str, Any] = Field(default_factory=dict, description="Per-account AWS credentials mapping")
 
 
 
@@ -362,6 +364,16 @@ def load_config(config_path: str = None) -> DebuggerConfig:
             logger.info(f"DEBUG: Found Env Override: RCA_{section.upper()}_{subkey.upper()} = {masked}")
             
     config_data = deep_merge(config_data, env_overrides)
+
+    # Parse JSON-based AWS account credential mappings if provided via env vars.
+    aws_cfg = config_data.get("aws", {})
+    acct_creds = aws_cfg.get("account_credentials")
+    if isinstance(acct_creds, str):
+        try:
+            aws_cfg["account_credentials"] = json.loads(acct_creds)
+        except Exception as e:
+            logger.warning(f"Failed to parse aws.account_credentials JSON: {e}")
+            aws_cfg["account_credentials"] = {}
     
     # 4. Handle Legacy Provider-specific API Key Overrides (Backward Compatibility)
     if "llm" not in config_data:

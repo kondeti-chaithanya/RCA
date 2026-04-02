@@ -90,6 +90,7 @@ class InvestigationOrchestrator:
         alert_name = alert_data.get('labels', {}).get('alertname', 'Unknown Alert')
         service = alert_data.get('labels', {}).get('service', 'unknown-service')
         description = alert_data.get('annotations', {}).get('description', 'No description provided')
+        account_id = alert_data.get('labels', {}).get('account')
         
         logger.info(f"Starting investigation for: {alert_name} in {service} | Org: {org_id}")
         
@@ -122,7 +123,10 @@ class InvestigationOrchestrator:
         # Search for historical knowledge (scoped to Pool)
         historical_rca = self.storage.get_last_rca_by_name(alert_name, owner_email, org_id)
         
-        question = f"Alert: {alert_name}. Service: {service}. Description: {description}. Please investigate the root cause."
+        question = f"Alert: {alert_name}. Service: {service}. Description: {description}."
+        if account_id:
+            question += f" Account: {account_id}."
+        question += " Please investigate the root cause."
         
         if historical_rca:
             logger.info(f"Found historical RCA for {alert_name}. Providing context to agents.")
