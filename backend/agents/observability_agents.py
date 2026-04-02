@@ -4,7 +4,7 @@ from crewai.tools import BaseTool
 from utils import get_verbose_flag, create_crewai_llm, get_agent_llm_config
 
 class MetricsAgent:
-    """Agent that queries metrics from Prometheus."""
+    """Agent that queries metrics from configured observability providers."""
     
     def __init__(self, config: Dict[str, Any]):
         self.config = config
@@ -21,9 +21,10 @@ class MetricsAgent:
         
         return Agent(
             role="Metrics Analyst",
-            goal="Query Prometheus, NewRelic, and CloudWatch to find performance anomalies and error rates",
-            backstory="""You are an expert at PromQL, NRQL, and CloudWatch Metrics. You can query CPU, memory, latency, and error rate metrics 
-             across different platforms to identify if an anomaly is resource-driven or traffic-driven.""",
+            goal="Query configured metrics providers to find performance anomalies and error rates",
+            backstory="""You are an expert at telemetry systems including CloudWatch Metrics, New Relic, Datadog, and Prometheus.
+            You can compare CPU, memory, latency, and error rate signals across providers to identify whether an issue is resource-driven,
+            traffic-driven, or caused by an upstream dependency.""",
 
 
             verbose=verbose,
@@ -33,7 +34,7 @@ class MetricsAgent:
             max_iter=3,
             memory=False,
             instructions="""
-            Use your tools to query Prometheus metrics. 
+            Use only the metrics tools provided in this request.
             Identify spikes in CPU, Memory, or HTTP 5xx error rates.
             Return a structured summary of the metrics evidence.
             """

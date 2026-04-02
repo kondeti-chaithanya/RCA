@@ -102,6 +102,8 @@ class DebuggerCrew:
             'datadog': self.datadog_config
         }
         self.unified_log_tools = create_unified_log_tool(combined_obs_config)
+        self.metrics_sources_text = self._describe_metrics_sources()
+        self.trace_sources_text = self._describe_trace_sources()
         logger.info(
             "Observability sources configured | local_logs=%s prometheus=%s jaeger=%s aws_region=%s newrelic=%s datadog=%s custom_api=%s",
             bool(self.log_paths),
@@ -502,6 +504,34 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
                 continue  # Skip files that can't be read
         
         return False
+
+    def _describe_metrics_sources(self) -> str:
+        sources = []
+        if self.prometheus_tools:
+            sources.append("Prometheus")
+        if self.newrelic_config.get("api_key") and self.newrelic_config.get("account_id"):
+            sources.append("New Relic")
+        if self.datadog_config.get("api_key") and self.datadog_config.get("app_key"):
+            sources.append("Datadog")
+        if self.aws_config.get("region"):
+            sources.append("CloudWatch Metrics")
+        if self.custom_api_config.get("base_url") and self.custom_api_config.get("api_key"):
+            sources.append("custom metrics APIs")
+        return ", ".join(sources) if sources else "no configured metrics providers"
+
+    def _describe_trace_sources(self) -> str:
+        sources = []
+        if self.newrelic_config.get("api_key") and self.newrelic_config.get("account_id"):
+            sources.append("New Relic")
+        if self.datadog_config.get("api_key"):
+            sources.append("Datadog")
+        if self.aws_config.get("region"):
+            sources.append("AWS X-Ray")
+        if self.obs_config.get("jaeger_url"):
+            sources.append("Jaeger")
+        if self.custom_api_config.get("base_url") and self.custom_api_config.get("api_key"):
+            sources.append("custom tracing APIs")
+        return ", ".join(sources) if sources else "no configured trace providers"
     
     def _create_tasks(self, question: str) -> List[Task]:
         """Create tasks for the crew based on the question.
@@ -538,12 +568,14 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
 
         # Task 3: Metrics Analysis (Conditional)
         metrics_task = Task(
-            description="""
-            If the planning task identifies resource or performance issues, query Prometheus for relevant metrics.
-            Analyze CPU, Memory, and Error Rate trends.
+            description=f"""
+            If the planning task identifies resource or performance issues, query only the configured metrics tools.
+            Available metrics sources: {self.metrics_sources_text}.
+            Do not mention or call Prometheus unless a Prometheus tool is actually provided.
+            Analyze CPU, memory, latency, and error-rate trends using the available tools only.
             """,
             agent=self.metrics_agent,
-            expected_output="Metrics evidence summary from Prometheus",
+            expected_output="Metrics evidence summary from the configured metrics providers",
             context=[planning_task]
         )
 
@@ -560,12 +592,13 @@ code_path: "/path/to/your/source/code"  # Optional: restrict code analysis to th
 
         # Task 5: Trace Analysis (Conditional)
         trace_task = Task(
-            description="""
-            If the planning task identifies latency or cross-service errors, query Jaeger for traces.
-            Identify slow spans or services returning errors.
+            description=f"""
+            If the planning task identifies latency or cross-service errors, query only the configured trace tools.
+            Available trace sources: {self.trace_sources_text}.
+            Identify slow spans, service faults, or erroring upstream dependencies using the available tools only.
             """,
             agent=self.trace_agent,
-            expected_output="Distributed trace evidence summary from Jaeger",
+            expected_output="Distributed trace evidence summary from the configured trace providers",
             context=[planning_task]
         )
         

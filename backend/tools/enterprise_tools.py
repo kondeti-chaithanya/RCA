@@ -384,12 +384,14 @@ def create_unified_trace_tool(config: Dict[str, Any]):
     Creates a single, dynamic tool that fetches traces from whichever provider is configured.
     Truly dynamic: only uses providers that have active configuration.
     """
+    aws_config = config.get('aws', {})
     nr_config = config.get('newrelic', {})
     dd_config = config.get('datadog', {})
     obs_config = config.get('observability', {})
     custom_api = config.get('custom_api', {})
     
     # Identify active providers
+    has_aws = bool(aws_config.get('region'))
     has_nr = bool(nr_config.get('api_key') and nr_config.get('account_id'))
     has_dd = bool(dd_config.get('api_key'))
     jaeger_url = obs_config.get('jaeger_url') # Only use if explicitly provided
@@ -438,7 +440,51 @@ def create_unified_trace_tool(config: Dict[str, Any]):
             except Exception as e:
                 logger.warning(f"Custom tracing API fetch failed: {e}")
 
-        # 4. Fallback to Jaeger (Only if explicitly configured)
+        # 4. Try AWS X-Ray when AWS is configured.
+        if has_aws:
+            try:
+                import boto3
+                from datetime import datetime, timedelta, timezone
+
+                access_key = aws_config.get('access_key_id')
+                secret_key = aws_config.get('secret_access_key')
+                region = aws_config.get('region', 'us-east-1')
+
+                if access_key and secret_key:
+                    xray = boto3.client(
+                        'xray',
+                        region_name=region,
+                        aws_access_key_id=access_key,
+                        aws_secret_access_key=secret_key
+                    )
+                else:
+                    xray = boto3.client('xray', region_name=region)
+
+                end_time = datetime.now(timezone.utc)
+                start_time = end_time - timedelta(hours=1)
+                response = xray.get_trace_summaries(
+                    StartTime=start_time,
+                    EndTime=end_time,
+                    FilterExpression=f'service("{service_name}")',
+                    Sampling=False
+                )
+
+                summaries = response.get('TraceSummaries', [])[:limit]
+                return str([
+                    {
+                        "trace_id": summary.get("Id"),
+                        "duration": summary.get("Duration"),
+                        "response_time": summary.get("ResponseTime"),
+                        "has_error": summary.get("HasError"),
+                        "has_fault": summary.get("HasFault"),
+                        "has_throttle": summary.get("HasThrottle"),
+                    }
+                    for summary in summaries
+                ])
+            except Exception as e:
+                logger.warning(f"AWS X-Ray trace fetch failed: {e}")
+
+        # 5. Fallback to Jaeger (Only if explicitly configured)
         if jaeger_url:
             try:
                 import requests
@@ -451,6 +497,6 @@ def create_unified_trace_tool(config: Dict[str, Any]):
             except Exception as e:
                 return f"Jaeger fetch failed: {e}. No other trace providers are configured."
 
-        return "No distributed tracing provider (New Relic, Datadog, Jaeger, or Custom Tracing API) is configured."
+        return "No distributed tracing provider (New Relic, Datadog, AWS X-Ray, Jaeger, or Custom Tracing API) is configured."
 
     return [fetch_trace_details]
