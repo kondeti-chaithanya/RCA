@@ -100,12 +100,91 @@ class IncidentStorage:
                 return None
         return None
 
+    def _compute_structured_confidence(self, payload: dict) -> float:
+        """
+        Derive a confidence score from the RCA structure when no explicit
+        confidence field is present. Scores evidence richness and penalises
+        known data-gap phrases in the conclusion.
+        """
+        score = 0.0
+
+        root_block = payload.get("root_cause_analysis") or payload.get("rootCauseAnalysis") or {}
+        findings = root_block.get("findings", {}) if isinstance(root_block, dict) else {}
+        conclusion = root_block.get("conclusion", {}) if isinstance(root_block, dict) else {}
+        classification = root_block.get("error_classification", {}) if isinstance(root_block, dict) else {}
+        solutions = payload.get("actionable_solutions", {})
+
+        # Base: structured RCA block present
+        if root_block:
+            score += 0.15
+
+        # Error type classified
+        if isinstance(classification, dict) and classification.get("type"):
+            score += 0.10
+
+        # Service identified
+        if isinstance(classification, dict) and classification.get("service"):
+            score += 0.05
+
+        # Findings richness — up to +0.20 for 5 populated fields
+        if isinstance(findings, dict):
+            populated = sum(1 for v in findings.values() if v and str(v).strip())
+            score += min(0.20, populated * 0.04)
+
+        # Actionable solutions — up to +0.16 for 4 tasks
+        if isinstance(solutions, dict):
+            tasks = [
+                v for v in solutions.values()
+                if isinstance(v, dict) and (v.get("task") or v.get("action"))
+            ]
+            score += min(0.16, len(tasks) * 0.04)
+
+        # Recent data points present
+        recent_dp = findings.get("recent_data_points", {}) if isinstance(findings, dict) else {}
+        if isinstance(recent_dp, dict) and recent_dp.get("data_point") is not None:
+            score += 0.10
+
+        # Threshold settings with actual values
+        threshold = findings.get("threshold_settings", {}) if isinstance(findings, dict) else {}
+        if isinstance(threshold, dict) and threshold.get("current_threshold") is not None:
+            score += 0.05
+
+        # Tracing evidence
+        trace = findings.get("trace_analysis", {}) if isinstance(findings, dict) else {}
+        if isinstance(trace, dict):
+            aws_xray = trace.get("aws_xray", {})
+            if isinstance(aws_xray, dict):
+                if aws_xray.get("trace_found") is True:
+                    score += 0.10
+                elif aws_xray.get("trace_found") is False:
+                    score -= 0.05
+
+        # Penalise data-gap phrases in conclusion text
+        conclusion_text = ""
+        if isinstance(conclusion, dict):
+            conclusion_text = " ".join(str(v) for v in conclusion.values()).lower()
+        elif isinstance(conclusion, str):
+            conclusion_text = conclusion.lower()
+        gap_phrases = [
+            "no metrics data", "no data retrieved", "no traces", "no trace",
+            "further investigation required", "unable to retrieve", "not available",
+        ]
+        penalty = sum(0.05 for phrase in gap_phrases if phrase in conclusion_text)
+        score -= min(penalty, 0.20)
+
+        return round(max(0.15, min(0.95, score)), 2)
+
     def _extract_confidence_score(self, result: Any) -> Optional[float]:
         """Attempt to infer a confidence score from the RCA result payload."""
         try:
             payload = result
             if isinstance(result, str):
                 txt = result.strip()
+                # Strip markdown fences if present
+                import re as _re
+                fence_match = _re.search(r"```(?:json)?\s*([\s\S]*?)```", txt, _re.IGNORECASE)
+                if fence_match:
+                    txt = fence_match.group(1).strip()
                 if txt.startswith("{") and txt.endswith("}"):
                     try:
                         payload = json.loads(txt)
@@ -170,11 +249,16 @@ class IncidentStorage:
                                 return found
                     return None
 
-                return walk(payload)
+                explicit = walk(payload)
+                if explicit is not None:
+                    return explicit
+
+                # No explicit confidence field found — derive from RCA structure
+                return self._compute_structured_confidence(payload)
 
             if isinstance(payload, str):
                 import re
-                match = re.search(r"confidence[^0-9]*([0-9]{1,3}(?:\\.[0-9]+)?)%?", payload, re.IGNORECASE)
+                match = re.search(r"confidence[^0-9]*([0-9]{1,3}(?:\.[0-9]+)?)%?", payload, re.IGNORECASE)
                 if match:
                     return self._normalize_confidence(match.group(1))
         except Exception:
