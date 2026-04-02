@@ -306,6 +306,12 @@ class DebuggerCrew:
             "error code: 401",
             "status code 401",
             "unauthorized",
+            "rate_limit",
+            "rate limit",
+            "429",
+            "tool_use_failed",
+            "failed to call a function",
+            "invalid_request_error",
             "not_found",
             "model is not found",
             "call listmodels",
@@ -336,7 +342,7 @@ class DebuggerCrew:
         service_name = self._extract_service_from_question(question)
         fallback = {
             "mode": "observability_fallback",
-            "reason": "LLM authentication failed; collected direct telemetry without agent reasoning.",
+            "reason": "LLM execution failed; collected direct telemetry without agent reasoning.",
             "llm_error": str(err),
             "service": service_name,
             "evidence": {}

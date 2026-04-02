@@ -6,7 +6,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 def create_prometheus_tools(config: Dict[str, Any]):
-    prometheus_url = config.get('prometheus_url', 'http://localhost:9090')
+    prometheus_url = config.get('prometheus_url')
+    if not prometheus_url:
+        return []
     
     @tool("query_prometheus")
     def query_prometheus(query: str, time_range_minutes: int = 30) -> str:
