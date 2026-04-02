@@ -188,7 +188,7 @@ def resolve_llm_provider_from_env(
     5. Anthropic
     """
     default_models = {
-        "groq": "groq/llama-3.1-70b-versatile",
+        "groq": "groq/llama-3.3-70b-versatile",
         "gemini": "gemini/gemini-2.0-flash",
         "openai": "gpt-4o-mini",
         "anthropic": "claude-3-5-sonnet-20240620",

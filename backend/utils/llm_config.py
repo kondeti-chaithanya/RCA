@@ -31,13 +31,30 @@ def _gemini_model_candidates(current_model: str) -> List[str]:
             unique.append(item)
     return unique
 
+def _groq_model_candidates(current_model: str) -> List[str]:
+    """Return a prioritized list of Groq model names to try when one is unavailable."""
+    candidates = [
+        current_model,
+        "groq/llama-3.3-70b-versatile",
+        "groq/llama-3.1-8b-instant",
+    ]
+    seen = set()
+    unique = []
+    for item in candidates:
+        if not item:
+            continue
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique
+
 def _resolve_fallback_provider(
     preferred_provider: Optional[str],
     current_model: Optional[str],
 ) -> Optional[Dict[str, str]]:
     """Select the best available provider from environment keys."""
     default_models = {
-        "groq": "groq/llama-3.1-70b-versatile",
+        "groq": "groq/llama-3.3-70b-versatile",
         "gemini": "gemini/gemini-2.0-flash",
         "openai": "gpt-4o-mini",
         "anthropic": "claude-3-5-sonnet-20240620",
@@ -293,7 +310,7 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
         "anthropic": "claude-3-5-sonnet-20240620",
         "gemini": "gemini/gemini-2.0-flash",
         "google": "gemini/gemini-2.0-flash",
-        "groq": "groq/llama-3.1-70b-versatile",
+        "groq": "groq/llama-3.3-70b-versatile",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
@@ -579,6 +596,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
         # Retry with alternate Gemini model names when API returns model-not-found.
         msg = str(e).lower()
         is_gemini = provider.lower() in ["gemini", "google"] or str(model).lower().startswith("gemini/")
+        is_groq = provider.lower() == "groq" or str(model).lower().startswith("groq/")
         model_not_found = any(s in msg for s in [
             "not_found",
             "model is not found",
@@ -586,6 +604,7 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
             "call listmodels",
             "not supported for generatecontent"
         ])
+        model_decommissioned = "decommissioned" in msg or "no longer supported" in msg
         if is_gemini and model_not_found:
             for candidate in _gemini_model_candidates(model):
                 if candidate == model:
@@ -601,6 +620,26 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
                     retry_config["base_url"] = api_base
                 try:
                     print(f"WARN: Gemini model '{model}' unavailable. Retrying with '{retry_config['model']}'.")
+                    return LLM(**retry_config)
+                except Exception:
+                    continue
+
+        if is_groq and (model_not_found or model_decommissioned):
+            for candidate in _groq_model_candidates(model):
+                if candidate == model:
+                    continue
+                retry_config = {
+                    "model": candidate,
+                    "provider": "groq",
+                    "temperature": temperature,
+                    **additional_params
+                }
+                if api_key:
+                    retry_config["api_key"] = api_key
+                if api_base:
+                    retry_config["base_url"] = api_base
+                try:
+                    print(f"WARN: Groq model '{model}' unavailable. Retrying with '{candidate}'.")
                     return LLM(**retry_config)
                 except Exception:
                     continue
@@ -676,7 +715,7 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
         "anthropic": "claude-3-5-sonnet-20240620",
         "gemini": "gemini/gemini-2.0-flash",
         "google": "gemini/gemini-2.0-flash",
-        "groq": "groq/llama-3.1-70b-versatile",
+        "groq": "groq/llama-3.3-70b-versatile",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name

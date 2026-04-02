@@ -253,7 +253,7 @@ MODELS = {
     ],
     "groq": [
         "groq/llama-3.1-8b-instant",
-        "groq/llama-3.1-70b-versatile",
+        "groq/llama-3.3-70b-versatile",
         "groq/llama-3.1-405b-reasoning",
         "groq/gemma2-9b-it",
         "groq/gemma-7b-it",
