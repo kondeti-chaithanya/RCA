@@ -173,7 +173,8 @@ const generatePDF = (incident) => {
     let y = 0;
 
     const rca = parseRca(incident?.rca_result);
-    const parsed = rca.parsed || {};
+    const parsedIsArray = Array.isArray(rca.parsed);
+    const parsed = (!parsedIsArray && rca.parsed) ? rca.parsed : {};
     const payload = incident?.alert_payload || {};
     const labels = payload.labels || {};
     const annotations = payload.annotations || {};
@@ -223,11 +224,13 @@ const generatePDF = (incident) => {
         rcaBlock?.definitive_root_cause
     );
     const impactText = valueToText(pickValue(['impact', 'customer_impact', 'blast_radius']));
-    const actions = toList(
-        pickValue(['suggested_actions', 'recommendations', 'next_steps', 'remediation']) ||
-        parsed.actions ||
-        actionSteps
-    );
+    const actions = parsedIsArray
+        ? rca.parsed.map(v => valueToText(v)).filter(Boolean)
+        : toList(
+            pickValue(['suggested_actions', 'recommendations', 'next_steps', 'remediation']) ||
+            parsed.actions ||
+            actionSteps
+        );
 
     const contributing = toList(
         pickValue(['contributing_factors', 'contributors']) ||
@@ -251,13 +254,14 @@ const generatePDF = (incident) => {
         'clean_error_flowchart',
         'system_flowchart'
     ]);
-    const readableExtras = parsed && typeof parsed === 'object'
+    const readableExtras = parsed && typeof parsed === 'object' && !parsedIsArray
         ? Object.entries(parsed)
             .filter(([key, value]) => {
                 if (usedKeys.has(key)) return false;
                 if (value === null || value === undefined) return false;
                 const lowered = String(key).toLowerCase();
                 if (skipKeys.has(lowered)) return false;
+                if (/^\d+$/.test(key)) return false;
                 return true;
             })
             .map(([key, value]) => {
@@ -559,6 +563,21 @@ const RcaViewer = ({ rcaResult }) => {
 
     if (!parsed) {
         return <p style={{ margin: 0, color: '#94a3b8', fontSize: 13, lineHeight: 1.65 }}>{raw}</p>;
+    }
+
+    // LLM returned a flat array of recommendations
+    if (Array.isArray(parsed)) {
+        const items = parsed.map(v => valueToText(v)).filter(Boolean);
+        return (
+            <div>
+                <div style={S.rcaSubHead}>Recommendations</div>
+                <ol style={{ margin: 0, paddingLeft: 18 }}>
+                    {items.map((item, i) => (
+                        <li key={i} style={{ color: '#cbd5e1', fontSize: 13, lineHeight: 1.65, marginBottom: 6 }}>{item}</li>
+                    ))}
+                </ol>
+            </div>
+        );
     }
 
     const rcaBlock = parsed.root_cause_analysis || parsed.rootCauseAnalysis || null;

@@ -25,6 +25,13 @@ from utils.email_service import EmailService
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+class _HealthCheckFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        return "GET /health" not in msg and "GET /api/health" not in msg
+
+logging.getLogger("uvicorn.access").addFilter(_HealthCheckFilter())
+
 app = FastAPI(title="Multi-Agent AIOps Platform")
 api_router = APIRouter(prefix="/api")
 
