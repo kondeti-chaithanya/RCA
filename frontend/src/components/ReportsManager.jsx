@@ -57,6 +57,14 @@ const extractJsonFromText = (text) => {
     return null;
 };
 
+const extractFieldFromText = (text, field) => {
+    if (!text || !field) return '';
+    const pattern = new RegExp(`\"${field}\"\\s*:\\s*\"([\\s\\S]*?)\"`, 'i');
+    const match = String(text).match(pattern);
+    if (!match) return '';
+    return match[1].replace(/\\n/g, ' ').replace(/\\t/g, ' ').trim();
+};
+
 const parseRca = (value) => {
     if (!value) return { raw: '' };
     if (typeof value === 'object') return { parsed: value, raw: JSON.stringify(value) };
@@ -261,6 +269,16 @@ const generatePDF = (incident) => {
             .filter(Boolean)
         : [];
 
+    let fallbackSummary = '';
+    if (!summaryText && rca?.raw) {
+        const raw = rca.raw;
+        fallbackSummary =
+            extractFieldFromText(raw, 'definitive_root_cause') ||
+            extractFieldFromText(raw, 'root_cause') ||
+            extractFieldFromText(raw, 'summary') ||
+            '';
+    }
+
     // ── Helpers ──
     const addPageIfNeeded = (h) => {
         if (y + h > PH - M) { doc.addPage(); y = M; }
@@ -446,8 +464,17 @@ const generatePDF = (incident) => {
     if (summaryText) {
         wrappedText(summaryText, 9.5, [40, 48, 60]);
         y += 2;
+    } else if (fallbackSummary) {
+        wrappedText(fallbackSummary, 9.5, [40, 48, 60]);
+        y += 2;
     } else if (readableExtras.length > 0) {
         readableExtras.slice(0, 6).forEach((line, i) => bulletItem(line, i));
+        y += 2;
+    } else if (annotations.description) {
+        wrappedText(annotations.description, 9.5, [40, 48, 60]);
+        y += 2;
+    } else {
+        wrappedText('No RCA summary available for this incident yet.', 9.5, [100, 110, 130]);
         y += 2;
     }
     if (rootCause) {

@@ -119,6 +119,39 @@ class IncidentStorage:
                         if normalized is not None:
                             return normalized
 
+                # Common nested confidence/evidence fields
+                def extract_evidence_quality(obj: Any) -> Optional[float]:
+                    if not isinstance(obj, dict):
+                        return None
+                    for key in ("evidence_quality", "evidenceQuality"):
+                        if key in obj:
+                            return self._normalize_confidence(obj.get(key))
+                    return None
+
+                root_block = payload.get("root_cause_analysis") or payload.get("rootCauseAnalysis")
+                if isinstance(root_block, dict):
+                    nested_conf = extract_evidence_quality(root_block) or self._normalize_confidence(
+                        root_block.get("confidence") or root_block.get("confidence_level")
+                    )
+                    if nested_conf is not None:
+                        return nested_conf
+
+                    findings = root_block.get("findings", {})
+                    if isinstance(findings, dict):
+                        summary = findings.get("metrics_evidence_summary")
+                        if isinstance(summary, dict) and summary:
+                            values = [str(v).lower() for v in summary.values()]
+                            missing = sum(
+                                1 for v in values
+                                if "no data" in v or "unable" in v or "missing" in v or "not available" in v
+                            )
+                            ratio = missing / max(len(values), 1)
+                            if ratio >= 0.8:
+                                return 0.2
+                            if ratio >= 0.4:
+                                return 0.5
+                            return 0.8
+
                 # Recursively scan nested dicts for confidence fields
                 def walk(obj):
                     if isinstance(obj, dict):

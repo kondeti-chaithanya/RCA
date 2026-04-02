@@ -33,6 +33,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v3
 
+      - name: Detect changes
+        id: changes
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            backend:
+              - 'backend/**'
+            workflow:
+              - '.github/workflows/**'
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -54,17 +65,22 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v1
 
       - name: Build and Push Backend
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
-          docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }} ./backend
-          docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}
+          IMAGE_TAG=latest
+          docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:$IMAGE_TAG ./backend
+          docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:$IMAGE_TAG
 
       - name: Build and Push Frontend
+        if: steps.changes.outputs.frontend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
-          docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }} ./frontend
-          docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}
+          IMAGE_TAG=latest
+          docker build -t ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:$IMAGE_TAG ./frontend
+          docker push ${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:$IMAGE_TAG
 
 
       - name: Prepare Backend Task Definition
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
           cat <<EOF > be-task.json
           {
@@ -73,7 +89,7 @@ jobs:
             "containerDefinitions": [
               {
                 "name": "rca-backend",
-                "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}",
+                "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:latest",
                 "cpu": 256,
                 "memory": 512,
                 "portMappings": [{ "containerPort": 8000, "hostPort": 8000,"protocol":"tcp" }],
@@ -107,52 +123,40 @@ jobs:
           }
           EOF
 
-      - name: Register Backend Task Definition 
+      - name: Deploy Backend Service
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
-          NEW_IMAGE="${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_BACKEND:${{ github.sha }}"
-
-          CURRENT_IMAGE=$(aws ecs describe-task-definition \
-            --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }} \
-            --query 'taskDefinition.containerDefinitions[0].image' \
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
+          CURRENT_TASK_DEF=$(aws ecs describe-services \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --services ${{ env.ECS_SERVICE_BACKEND }} \
+            --query 'services[0].taskDefinition' \
             --output text 2>/dev/null || echo "NONE")
 
-          if [ "$CURRENT_IMAGE" = "$NEW_IMAGE" ]; then
-            echo "Backend image unchanged. Reusing revision."
-            REVISION=$(aws ecs describe-task-definition \
-              --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }} \
-              --query 'taskDefinition.revision' \
-              --output text)
-          else
-            echo "Backend image changed. Registering new revision."
+          if [ "$CURRENT_TASK_DEF" = "NONE" ] || [ "$CURRENT_TASK_DEF" = "None" ]; then
             REVISION=$(aws ecs register-task-definition \
               --cli-input-json file://be-task.json \
               --query 'taskDefinition.revision' \
               --output text)
+
+            aws ecs create-service \
+              --cluster ${{ env.ECS_CLUSTER }} \
+              --service-name ${{ env.ECS_SERVICE_BACKEND }} \
+              --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }}:${REVISION} \
+              --desired-count 1 \
+              --launch-type FARGATE \
+              --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+              --load-balancers "targetGroupArn=${{ env.BE_TG_ARN }},containerName=rca-backend,containerPort=8000"
+          else
+            aws ecs update-service \
+              --cluster ${{ env.ECS_CLUSTER }} \
+              --service ${{ env.ECS_SERVICE_BACKEND }} \
+              --force-new-deployment
           fi
-
-          echo "BE_REVISION=$REVISION" >> $GITHUB_ENV
-
-      - name: Deploy Backend Service
-        run: |
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
-
-          aws ecs update-service \
-            --cluster ${{ env.ECS_CLUSTER }} \
-            --service ${{ env.ECS_SERVICE_BACKEND }} \
-            --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }}:${{ env.BE_REVISION }} \
-            --force-new-deployment || \
-
-          aws ecs create-service \
-            --cluster ${{ env.ECS_CLUSTER }} \
-            --service-name ${{ env.ECS_SERVICE_BACKEND }} \
-            --task-definition ${{ env.ECS_TASK_FAMILY_BACKEND }}:${{ env.BE_REVISION }} \
-            --desired-count 1 \
-            --launch-type FARGATE \
-            --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
-            --load-balancers "targetGroupArn=${{ env.BE_TG_ARN }},containerName=rca-backend,containerPort=8000"
 
 
       - name: Prepare Frontend Task Definition
+        if: steps.changes.outputs.frontend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
           cat <<EOF > fe-task.json
           {
@@ -161,7 +165,7 @@ jobs:
             "containerDefinitions": [
               {
                 "name": "rca-frontend",
-                "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}",
+                "image": "${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:latest",
                 "cpu": 256,
                 "memory": 512,
                 "portMappings": [{ "containerPort": 80, "hostPort": 80,"protocol":"tcp" }],
@@ -185,47 +189,34 @@ jobs:
           }
           EOF
 
-      - name: Register Frontend Task Definition 
+      - name: Deploy Frontend Service
+        if: steps.changes.outputs.frontend == 'true' || steps.changes.outputs.workflow == 'true'
         run: |
-          NEW_IMAGE="${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY_FRONTEND:${{ github.sha }}"
-
-          CURRENT_IMAGE=$(aws ecs describe-task-definition \
-            --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }} \
-            --query 'taskDefinition.containerDefinitions[0].image' \
+          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
+          CURRENT_TASK_DEF=$(aws ecs describe-services \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --services ${{ env.ECS_SERVICE_FRONTEND }} \
+            --query 'services[0].taskDefinition' \
             --output text 2>/dev/null || echo "NONE")
 
-          if [ "$CURRENT_IMAGE" = "$NEW_IMAGE" ]; then
-            echo "Frontend image unchanged. Reusing revision."
-            REVISION=$(aws ecs describe-task-definition \
-              --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }} \
-              --query 'taskDefinition.revision' \
-              --output text)
-          else
-            echo "Frontend image changed. Registering new revision."
+          if [ "$CURRENT_TASK_DEF" = "NONE" ] || [ "$CURRENT_TASK_DEF" = "None" ]; then
             REVISION=$(aws ecs register-task-definition \
               --cli-input-json file://fe-task.json \
               --query 'taskDefinition.revision' \
               --output text)
+
+            aws ecs create-service \
+              --cluster ${{ env.ECS_CLUSTER }} \
+              --service-name ${{ env.ECS_SERVICE_FRONTEND }} \
+              --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }}:${REVISION} \
+              --desired-count 1 \
+              --launch-type FARGATE \
+              --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
+              --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
+          else
+            aws ecs update-service \
+              --cluster ${{ env.ECS_CLUSTER }} \
+              --service ${{ env.ECS_SERVICE_FRONTEND }} \
+              --force-new-deployment
           fi
-
-          echo "FE_REVISION=$REVISION" >> $GITHUB_ENV
-
-      - name: Deploy Frontend Service
-        run: |
-          CLEAN_SUBNETS=$(echo "${{ env.SUBNET_IDS }}" | tr ' ' ',')
-
-          aws ecs update-service \
-            --cluster ${{ env.ECS_CLUSTER }} \
-            --service ${{ env.ECS_SERVICE_FRONTEND }} \
-            --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }}:${{ env.FE_REVISION }} \
-            --force-new-deployment || \
-
-          aws ecs create-service \
-            --cluster ${{ env.ECS_CLUSTER }} \
-            --service-name ${{ env.ECS_SERVICE_FRONTEND }} \
-            --task-definition ${{ env.ECS_TASK_FAMILY_FRONTEND }}:${{ env.FE_REVISION }} \
-            --desired-count 1 \
-            --launch-type FARGATE \
-            --network-configuration "awsvpcConfiguration={subnets=[${CLEAN_SUBNETS}],securityGroups=[${{ env.APP_SG_ID }}],assignPublicIp=ENABLED}" \
-            --load-balancers "targetGroupArn=${{ env.FE_TG_ARN }},containerName=rca-frontend,containerPort=80"
             
