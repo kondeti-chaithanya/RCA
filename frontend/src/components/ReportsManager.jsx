@@ -16,19 +16,53 @@ const safe = (val, fallback = 'N/A') => {
 
 const toList = (value) => {
     if (!value) return [];
-    if (Array.isArray(value)) return value.map(v => safe(v, '')).filter(Boolean);
+    if (Array.isArray(value)) return value.map(v => valueToText(v)).filter(Boolean);
     if (typeof value === 'string') return value.split(/\n|•|-\s+/).map(v => v.trim()).filter(Boolean);
-    if (typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k}: ${safe(v)}`);
+    if (typeof value === 'object') {
+        return Object.entries(value)
+            .map(([k, v]) => {
+                const text = valueToText(v);
+                return text ? `${humanizeKey(k)}: ${text}` : '';
+            })
+            .filter(Boolean);
+    }
     return [safe(value)];
+};
+
+const extractJsonFromText = (text) => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    let candidate = fence ? fence[1].trim() : trimmed;
+    if (!candidate) return null;
+    const tryParse = (chunk) => {
+        try { return JSON.parse(chunk); } catch { return null; }
+    };
+    if ((candidate.startsWith('{') && candidate.endsWith('}')) || (candidate.startsWith('[') && candidate.endsWith(']'))) {
+        const parsed = tryParse(candidate);
+        if (parsed) return parsed;
+    }
+    const firstCurly = candidate.indexOf('{');
+    const lastCurly = candidate.lastIndexOf('}');
+    if (firstCurly !== -1 && lastCurly > firstCurly) {
+        const parsed = tryParse(candidate.slice(firstCurly, lastCurly + 1));
+        if (parsed) return parsed;
+    }
+    const firstBracket = candidate.indexOf('[');
+    const lastBracket = candidate.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket > firstBracket) {
+        const parsed = tryParse(candidate.slice(firstBracket, lastBracket + 1));
+        if (parsed) return parsed;
+    }
+    return null;
 };
 
 const parseRca = (value) => {
     if (!value) return { raw: '' };
     if (typeof value === 'object') return { parsed: value, raw: JSON.stringify(value) };
     const text = String(value).trim();
-    if (text.startsWith('{') && text.endsWith('}')) {
-        try { return { parsed: JSON.parse(text), raw: text }; } catch {}
-    }
+    const parsed = extractJsonFromText(text);
+    if (parsed) return { parsed, raw: text };
     return { raw: text };
 };
 
@@ -149,13 +183,14 @@ const generatePDF = (incident) => {
         return null;
     };
 
-    const summaryText =
-        pickValue(['executive_summary', 'summary', 'analysis', 'findings']) ||
+    const summaryCandidate =
+        pickValue(['executive_summary', 'summary', 'analysis', 'findings', 'definitive_root_cause']) ||
         pickValue(['root_cause', 'likely_root_cause', 'primary_cause']) ||
         (rawLooksJson ? '' : rca.raw);
+    const summaryText = valueToText(summaryCandidate);
 
-    const rootCause = pickValue(['root_cause', 'primary_cause', 'likely_root_cause']);
-    const impactText = pickValue(['impact', 'customer_impact', 'blast_radius']);
+    const rootCause = valueToText(pickValue(['root_cause', 'primary_cause', 'likely_root_cause', 'definitive_root_cause']));
+    const impactText = valueToText(pickValue(['impact', 'customer_impact', 'blast_radius']));
     const actions = toList(
         pickValue(['suggested_actions', 'recommendations', 'next_steps', 'remediation']) ||
         parsed.actions
@@ -166,12 +201,32 @@ const generatePDF = (incident) => {
     const openQuestions = toList(pickValue(['open_questions', 'unknowns', 'risks']));
     const timelineEntries = toList(pickValue(['timeline', 'event_timeline', 'events']));
     const confidencePct = Math.round((incident?.confidence_score || 0) * 100);
+    const skipKeys = new Set([
+        'flowcharts',
+        'flowchart',
+        'mermaid',
+        'diagram',
+        'debugging_flowchart',
+        'comprehensive_debugging_flowchart',
+        'clean_error_flow_chart',
+        'clean_error_flowchart',
+        'system_flowchart'
+    ]);
     const readableExtras = parsed && typeof parsed === 'object'
         ? Object.entries(parsed)
-            .filter(([key, value]) => !usedKeys.has(key) && value !== null && value !== undefined)
+            .filter(([key, value]) => {
+                if (usedKeys.has(key)) return false;
+                if (value === null || value === undefined) return false;
+                const lowered = String(key).toLowerCase();
+                if (skipKeys.has(lowered)) return false;
+                return true;
+            })
             .map(([key, value]) => {
                 const text = valueToText(value);
-                return text ? `${humanizeKey(key)}: ${text}` : '';
+                if (!text) return '';
+                if (text.includes('```') || text.toLowerCase().includes('mermaid')) return '';
+                const clipped = text.length > 400 ? `${text.slice(0, 400)}…` : text;
+                return `${humanizeKey(key)}: ${clipped}`;
             })
             .filter(Boolean)
         : [];
