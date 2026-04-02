@@ -32,6 +32,39 @@ const parseRca = (value) => {
     return { raw: text };
 };
 
+const humanizeKey = (key) => {
+    const cleaned = String(key || '')
+        .replace(/[_\-]+/g, ' ')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .trim();
+    return cleaned.replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const valueToText = (value, depth = 0) => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return String(value).trim();
+    }
+    if (Array.isArray(value)) {
+        return value.map(v => valueToText(v, depth + 1)).filter(Boolean).join('; ');
+    }
+    if (typeof value === 'object') {
+        const preferred = ['summary', 'message', 'detail', 'details', 'reason', 'root_cause'];
+        for (const key of preferred) {
+            if (value[key]) return valueToText(value[key], depth + 1);
+        }
+        if (depth > 1) return '';
+        return Object.entries(value)
+            .map(([k, v]) => {
+                const text = valueToText(v, depth + 1);
+                return text ? `${humanizeKey(k)}: ${text}` : '';
+            })
+            .filter(Boolean)
+            .join('; ');
+    }
+    return '';
+};
+
 const extractAlertSignal = (description) => {
     const text = safe(description, '');
     if (!text) return {};
@@ -103,23 +136,45 @@ const generatePDF = (incident) => {
     const labels = payload.labels || {};
     const annotations = payload.annotations || {};
     const signal = extractAlertSignal(annotations.description || annotations.summary || '');
+    const usedKeys = new Set();
+
+    const rawLooksJson = typeof rca.raw === 'string' && rca.raw.trim().startsWith('{');
+    const pickValue = (keys) => {
+        for (const key of keys) {
+            if (parsed && Object.prototype.hasOwnProperty.call(parsed, key) && parsed[key]) {
+                usedKeys.add(key);
+                return parsed[key];
+            }
+        }
+        return null;
+    };
 
     const summaryText =
-        parsed.executive_summary || parsed.summary || parsed.root_cause ||
-        parsed.analysis || parsed.findings || rca.raw;
+        pickValue(['executive_summary', 'summary', 'analysis', 'findings']) ||
+        pickValue(['root_cause', 'likely_root_cause', 'primary_cause']) ||
+        (rawLooksJson ? '' : rca.raw);
 
-    const rootCause = parsed.root_cause || parsed.primary_cause || parsed.likely_root_cause;
-    const impactText = parsed.impact || parsed.customer_impact || parsed.blast_radius;
+    const rootCause = pickValue(['root_cause', 'primary_cause', 'likely_root_cause']);
+    const impactText = pickValue(['impact', 'customer_impact', 'blast_radius']);
     const actions = toList(
-        parsed.suggested_actions || parsed.recommendations ||
-        parsed.next_steps || parsed.remediation
+        pickValue(['suggested_actions', 'recommendations', 'next_steps', 'remediation']) ||
+        parsed.actions
     );
 
-    const contributing = toList(parsed.contributing_factors || parsed.contributors);
-    const evidenceLines = toList(parsed.evidence);
-    const openQuestions = toList(parsed.open_questions || parsed.unknowns);
-    const timelineEntries = toList(parsed.timeline || parsed.event_timeline);
+    const contributing = toList(pickValue(['contributing_factors', 'contributors']));
+    const evidenceLines = toList(pickValue(['evidence', 'supporting_evidence', 'signals']));
+    const openQuestions = toList(pickValue(['open_questions', 'unknowns', 'risks']));
+    const timelineEntries = toList(pickValue(['timeline', 'event_timeline', 'events']));
     const confidencePct = Math.round((incident?.confidence_score || 0) * 100);
+    const readableExtras = parsed && typeof parsed === 'object'
+        ? Object.entries(parsed)
+            .filter(([key, value]) => !usedKeys.has(key) && value !== null && value !== undefined)
+            .map(([key, value]) => {
+                const text = valueToText(value);
+                return text ? `${humanizeKey(key)}: ${text}` : '';
+            })
+            .filter(Boolean)
+        : [];
 
     // ── Helpers ──
     const addPageIfNeeded = (h) => {
@@ -299,6 +354,9 @@ const generatePDF = (incident) => {
     if (summaryText) {
         wrappedText(summaryText, 9.5, [40, 48, 60]);
         y += 2;
+    } else if (readableExtras.length > 0) {
+        readableExtras.slice(0, 6).forEach((line, i) => bulletItem(line, i));
+        y += 2;
     }
     if (rootCause) {
         kv('Likely Root Cause', rootCause);
@@ -338,6 +396,11 @@ const generatePDF = (incident) => {
     if (timelineEntries.length > 0) {
         sectionTitle('Timeline');
         timelineEntries.slice(0, 8).forEach((e, i) => bulletItem(e, i));
+    }
+
+    if (summaryText && readableExtras.length > 0) {
+        sectionTitle('Additional Details');
+        readableExtras.slice(0, 8).forEach((line, i) => bulletItem(line, i));
     }
 
     // ── Disclaimer ──

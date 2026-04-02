@@ -66,6 +66,87 @@ class IncidentStorage:
         """Overwrites the local incidents.json mirror."""
         with open(self.local_storage, 'w') as f:
             json.dump(incidents, f, indent=2)
+
+    def _normalize_confidence(self, value: Any) -> Optional[float]:
+        """Normalize confidence into a 0..1 float."""
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            if value <= 1:
+                return max(0.0, float(value))
+            if value <= 100:
+                return max(0.0, min(float(value) / 100.0, 1.0))
+            return None
+        if isinstance(value, str):
+            s = value.strip().lower()
+            if not s:
+                return None
+            if s in {"high", "h"}:
+                return 0.8
+            if s in {"medium", "med", "m"}:
+                return 0.5
+            if s in {"low", "l"}:
+                return 0.2
+            if s.endswith("%"):
+                try:
+                    pct = float(s.replace("%", "").strip())
+                    return max(0.0, min(pct / 100.0, 1.0))
+                except Exception:
+                    return None
+            try:
+                num = float(s)
+                return self._normalize_confidence(num)
+            except Exception:
+                return None
+        return None
+
+    def _extract_confidence_score(self, result: Any) -> Optional[float]:
+        """Attempt to infer a confidence score from the RCA result payload."""
+        try:
+            payload = result
+            if isinstance(result, str):
+                txt = result.strip()
+                if txt.startswith("{") and txt.endswith("}"):
+                    try:
+                        payload = json.loads(txt)
+                    except Exception:
+                        payload = result
+
+            if isinstance(payload, dict):
+                for key in ("confidence_score", "confidence", "confidence_level", "confidenceLevel"):
+                    if key in payload:
+                        normalized = self._normalize_confidence(payload.get(key))
+                        if normalized is not None:
+                            return normalized
+
+                # Recursively scan nested dicts for confidence fields
+                def walk(obj):
+                    if isinstance(obj, dict):
+                        for k, v in obj.items():
+                            if k in ("confidence_score", "confidence", "confidence_level", "confidenceLevel"):
+                                norm = self._normalize_confidence(v)
+                                if norm is not None:
+                                    return norm
+                            found = walk(v)
+                            if found is not None:
+                                return found
+                    elif isinstance(obj, list):
+                        for item in obj:
+                            found = walk(item)
+                            if found is not None:
+                                return found
+                    return None
+
+                return walk(payload)
+
+            if isinstance(payload, str):
+                import re
+                match = re.search(r"confidence[^0-9]*([0-9]{1,3}(?:\\.[0-9]+)?)%?", payload, re.IGNORECASE)
+                if match:
+                    return self._normalize_confidence(match.group(1))
+        except Exception:
+            return None
+        return None
         
     def save_incident(self, alert_name: str, service: str, payload: Dict[str, Any], result: str, owner_email: str = "system", org_id: Optional[str] = None, confidence_score: Optional[float] = None) -> str:
         """
@@ -73,6 +154,11 @@ class IncidentStorage:
         """
         incident_id = str(uuid.uuid4())
         timestamp = datetime.utcnow().isoformat()
+        effective_confidence = confidence_score
+        if effective_confidence is None:
+            effective_confidence = self._extract_confidence_score(result)
+        if effective_confidence is None:
+            effective_confidence = 0.0
         
         incident_data = {
             "id": incident_id,
@@ -84,7 +170,7 @@ class IncidentStorage:
             "status": "open",
             "priority": payload.get('priority', 'P2'),
             "severity": self._get_severity_from_priority(payload.get('priority', 'P2')),
-            "confidence_score": confidence_score or 0.8,
+            "confidence_score": effective_confidence,
             "alert_payload": payload,
             "rca_result": result
         }
