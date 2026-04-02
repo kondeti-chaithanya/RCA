@@ -31,6 +31,47 @@ def _gemini_model_candidates(current_model: str) -> List[str]:
             unique.append(item)
     return unique
 
+def _resolve_fallback_provider(
+    preferred_provider: Optional[str],
+    current_model: Optional[str],
+) -> Optional[Dict[str, str]]:
+    """Select the best available provider from environment keys."""
+    default_models = {
+        "groq": "groq/llama-3.1-70b-versatile",
+        "gemini": "gemini/gemini-2.0-flash",
+        "openai": "gpt-4o-mini",
+        "anthropic": "claude-3-5-sonnet-20240620",
+    }
+
+    provider_candidates = []
+    normalized_preferred = (preferred_provider or "").lower()
+    if normalized_preferred:
+        provider_candidates.append(normalized_preferred)
+    for candidate in ["groq", "gemini", "openai", "anthropic"]:
+        if candidate not in provider_candidates:
+            provider_candidates.append(candidate)
+
+    for candidate in provider_candidates:
+        api_key = get_env_var_for_provider(candidate, "api_key")
+        if not api_key:
+            continue
+
+        model = current_model
+        if candidate == "gemini" and model and model.lower().startswith("gpt-"):
+            model = None
+        if candidate == "groq" and model and not model.lower().startswith("groq/"):
+            model = None
+        if candidate == "anthropic" and model and model.lower().startswith("gpt-"):
+            model = None
+
+        return {
+            "provider": candidate,
+            "api_key": api_key,
+            "model": model or default_models[candidate],
+        }
+
+    return None
+
 def _detect_provider_from_model(model: str) -> str:
     """Detect the provider based on the model name by searching through MODELS constant.
     
@@ -252,6 +293,7 @@ def get_llm_config(llm_config: Any) -> Dict[str, Any]:
         "anthropic": "claude-3-5-sonnet-20240620",
         "gemini": "gemini/gemini-2.0-flash",
         "google": "gemini/gemini-2.0-flash",
+        "groq": "groq/llama-3.1-70b-versatile",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name
@@ -422,16 +464,18 @@ def create_crewai_llm(provider: str, model: str, temperature: float, api_key: st
     if not api_key:
         api_key = get_env_var_for_provider(provider, "api_key")
 
-    # Safety fallback: if config still points to OpenAI but only Gemini keys are available,
-    # auto-switch to Gemini so agent creation doesn't fail before observability tools run.
-    if provider in ["openai", "gpt"] and not api_key and not os.getenv("OPENAI_API_KEY"):
-        gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        if gemini_key:
-            print("WARN: OPENAI_API_KEY missing; auto-switching LLM provider to Gemini.")
-            provider = "gemini"
-            api_key = gemini_key
-            if not model or model.lower().startswith("gpt-"):
-                model = "gemini/gemini-2.0-flash"
+    # Safety fallback: if the current provider has no usable key, select the
+    # best available env-backed provider before CrewAI initialization.
+    if not api_key:
+        resolved_provider = _resolve_fallback_provider(provider, model)
+        if resolved_provider and resolved_provider["provider"] != provider:
+            print(
+                f"WARN: No usable API key found for '{provider}'. "
+                f"Auto-switching LLM provider to {resolved_provider['provider']}."
+            )
+            provider = resolved_provider["provider"]
+            api_key = resolved_provider["api_key"]
+            model = resolved_provider["model"]
     
     # Set the API key in environment if provided
     if api_key:
@@ -632,6 +676,7 @@ def get_agent_llm_config(llm_config: Any) -> tuple:
         "anthropic": "claude-3-5-sonnet-20240620",
         "gemini": "gemini/gemini-2.0-flash",
         "google": "gemini/gemini-2.0-flash",
+        "groq": "groq/llama-3.1-70b-versatile",
     }
     if hasattr(llm_config, 'model_name'):
         model = llm_config.model_name

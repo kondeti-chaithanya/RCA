@@ -174,6 +174,55 @@ def get_env_api_base(provider: str) -> Optional[str]:
                 return value
     return None
 
+def resolve_llm_provider_from_env(
+    preferred_provider: Optional[str] = None,
+    current_model: Optional[str] = None,
+) -> Optional[Dict[str, str]]:
+    """Pick a usable LLM provider from available environment keys.
+
+    Priority:
+    1. Explicit/preferred provider, when its matching key exists
+    2. Groq
+    3. Gemini/Google
+    4. OpenAI
+    5. Anthropic
+    """
+    default_models = {
+        "groq": "groq/llama-3.1-70b-versatile",
+        "gemini": "gemini/gemini-2.0-flash",
+        "openai": "gpt-4o-mini",
+        "anthropic": "claude-3-5-sonnet-20240620",
+    }
+
+    provider_candidates = []
+    normalized_preferred = (preferred_provider or "").lower()
+    if normalized_preferred:
+        provider_candidates.append(normalized_preferred)
+    for candidate in ["groq", "gemini", "openai", "anthropic"]:
+        if candidate not in provider_candidates:
+            provider_candidates.append(candidate)
+
+    for provider in provider_candidates:
+        api_key = get_env_api_key(provider)
+        if not api_key:
+            continue
+
+        model = current_model
+        if provider == "gemini" and model and model.lower().startswith("gpt-"):
+            model = None
+        if provider == "groq" and model and not model.lower().startswith("groq/"):
+            model = None
+        if provider == "anthropic" and model and model.lower().startswith("gpt-"):
+            model = None
+
+        return {
+            "provider": provider,
+            "api_key": api_key,
+            "model_name": model or default_models[provider],
+        }
+
+    return None
+
 def validate_code_path(code_path: str) -> Optional[str]:
     """Validate the code_path configuration and return error message if invalid.
     
@@ -324,26 +373,21 @@ def load_config(config_path: str = None) -> DebuggerConfig:
         if env_api_key:
             config_data["llm"]["api_key"] = env_api_key
 
-    # Smart fallback: if provider is still OpenAI default but only Google/Gemini key exists,
-    # switch to Gemini so agent creation does not fail on missing OPENAI_API_KEY.
-    openai_key = os.getenv("OPENAI_API_KEY")
-    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    if (
-        provider == "openai"
-        and not config_data["llm"].get("api_key")
-        and not openai_key
-        and gemini_key
-    ):
-        logger.warning(
-            "No OPENAI_API_KEY found, but GEMINI_API_KEY/GOOGLE_API_KEY is present. "
-            "Auto-switching llm.provider to 'gemini'."
-        )
-        config_data["llm"]["provider"] = "gemini"
-        config_data["llm"]["api_key"] = gemini_key
+    # Smart fallback: when the configured/default provider has no usable key,
+    # select the safest available provider from environment keys.
+    if not config_data["llm"].get("api_key"):
         current_model = config_data["llm"].get("model_name") or config_data["llm"].get("model")
-        if not current_model or current_model.lower().startswith("gpt-"):
-            config_data["llm"]["model_name"] = "gemini/gemini-1.5-flash"
-        provider = "gemini"
+        resolved_provider = resolve_llm_provider_from_env(provider, current_model)
+        if resolved_provider and resolved_provider["provider"] != provider:
+            logger.warning(
+                "No usable API key found for provider '%s'. Auto-switching llm.provider to '%s'.",
+                provider,
+                resolved_provider["provider"],
+            )
+            config_data["llm"]["provider"] = resolved_provider["provider"]
+            config_data["llm"]["api_key"] = resolved_provider["api_key"]
+            config_data["llm"]["model_name"] = resolved_provider["model_name"]
+            provider = resolved_provider["provider"]
             
     if not llm_config.get("api_base"):
         env_api_base = get_env_api_base(provider)
