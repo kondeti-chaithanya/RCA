@@ -220,18 +220,7 @@ function App() {
             </div>
           )
         ) : view === 'signup' ? (
-          <>
-            <section className="hero-section">
-              <div className="hero-text">
-                <h1>ROOT CAUSE ANALYZER</h1>
-                <p>Enterprise AIOps Platform</p>
-              </div>
-              <GeometricGraphic />
-            </section>
-            <section className="form-section">
-              <SignupForm onLoginClick={showLogin} onSignup={handleSignup} />
-            </section>
-          </>
+          <SignupForm onLoginClick={showLogin} onSignup={handleSignup} />
         ) : (
           <LoginForm onSignupClick={showSignup} onLogin={handleLogin} />
         )}
