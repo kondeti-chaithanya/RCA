@@ -100,6 +100,9 @@ def create_newrelic_tools(config: Dict[str, Any]):
     """
     account_id = config.get('account_id')
     api_key = config.get('api_key')
+
+    if not account_id or not api_key:
+        return []
     
     @tool("query_newrelic_nrql")
     def query_nrql(query: str) -> str:
@@ -183,6 +186,9 @@ def create_datadog_tools(config: Dict[str, Any]):
     api_key = config.get('api_key')
     app_key = config.get('app_key')
     api_url = config.get('api_url', 'https://api.datadoghq.com')
+
+    if not api_key or not app_key:
+        return []
 
     @tool("query_datadog_metrics")
     def query_dd_metrics(query: str, from_time: int = None, to_time: int = None) -> str:

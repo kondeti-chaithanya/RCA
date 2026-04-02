@@ -32,6 +32,22 @@ const parseRca = (value) => {
     return { raw: text };
 };
 
+const extractAlertSignal = (description) => {
+    const text = safe(description, '');
+    if (!text) return {};
+    const valueMatch = text.match(/datapoints\s*\[\s*([0-9.]+)\s*\(([^)]+)\)\s*\]/i);
+    const thresholdMatch = text.match(/threshold\s*\(([^)]+)\)/i);
+    const evalMatch = text.match(/Threshold Crossed:\s*(\d+)\s*out of the last\s*(\d+)\s*datapoints/i);
+    const compMatch = text.match(/was\s+(.+?)\s+to the threshold/i);
+    return {
+        latest_value: valueMatch ? valueMatch[1] : null,
+        latest_time: valueMatch ? valueMatch[2] : null,
+        threshold: thresholdMatch ? thresholdMatch[1] : null,
+        evaluation: evalMatch ? `${evalMatch[1]} of ${evalMatch[2]} datapoints` : null,
+        comparison: compMatch ? compMatch[1] : null,
+    };
+};
+
 // ─── Status helpers ────────────────────────────────────────────────────────────
 const severityConfig = {
     critical: { bg: 'rgba(239,68,68,0.12)', color: '#f87171' },
@@ -86,17 +102,23 @@ const generatePDF = (incident) => {
     const payload = incident?.alert_payload || {};
     const labels = payload.labels || {};
     const annotations = payload.annotations || {};
+    const signal = extractAlertSignal(annotations.description || annotations.summary || '');
 
     const summaryText =
         parsed.executive_summary || parsed.summary || parsed.root_cause ||
         parsed.analysis || parsed.findings || rca.raw;
 
+    const rootCause = parsed.root_cause || parsed.primary_cause || parsed.likely_root_cause;
+    const impactText = parsed.impact || parsed.customer_impact || parsed.blast_radius;
     const actions = toList(
         parsed.suggested_actions || parsed.recommendations ||
         parsed.next_steps || parsed.remediation
     );
 
+    const contributing = toList(parsed.contributing_factors || parsed.contributors);
     const evidenceLines = toList(parsed.evidence);
+    const openQuestions = toList(parsed.open_questions || parsed.unknowns);
+    const timelineEntries = toList(parsed.timeline || parsed.event_timeline);
     const confidencePct = Math.round((incident?.confidence_score || 0) * 100);
 
     // ── Helpers ──
@@ -213,12 +235,12 @@ const generatePDF = (incident) => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
     doc.setTextColor(245, 248, 255);
-    doc.text('INCIDENT ANALYSIS BRIEF', M, 17);
+    doc.text('INCIDENT BRIEF (AI)', M, 17);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 115, 145);
-    doc.text('AI-powered root cause summary  ·  not a definitive diagnosis', M, 26);
+    doc.text('AI-powered incident summary  ·  triage-focused, not a definitive RCA', M, 26);
 
     // status badge top right
     const status = safe(incident?.status, 'open').toUpperCase();
@@ -243,11 +265,14 @@ const generatePDF = (incident) => {
     pillBox('Severity', safe(incident?.severity, 'Moderate'), M + (pillW + 4) * 2, y, pillW, 249, 115, 22);
     y += 26;
 
-    // ── Incident snapshot ──
-    sectionTitle('Incident Snapshot');
+    // ── Incident overview ──
+    sectionTitle('Incident Overview');
     kv('Incident ID', incident?.id);
     kv('Alert Name', incident?.alert_name);
     kv('Service', incident?.service);
+    kv('Status', incident?.status);
+    kv('Priority', incident?.priority);
+    kv('Severity', incident?.severity);
     kv('Detected At', incident?.timestamp ? new Date(incident.timestamp).toLocaleString() : null);
     if (incident?.closed_at) kv('Resolved At', new Date(incident.closed_at).toLocaleString());
 
@@ -260,11 +285,33 @@ const generatePDF = (incident) => {
     if (labels.cluster)  kv('Cluster', labels.cluster);
     if (labels.resource) kv('Resource', labels.resource);
 
+    // ── Signal details ──
+    if (signal.latest_value || signal.threshold || signal.evaluation) {
+        sectionTitle('Signal Details');
+        if (signal.latest_value) kv('Latest Datapoint', `${signal.latest_value}${signal.latest_time ? ` at ${signal.latest_time}` : ''}`);
+        if (signal.threshold) kv('Threshold', signal.threshold);
+        if (signal.comparison) kv('Comparison', signal.comparison);
+        if (signal.evaluation) kv('Evaluation', signal.evaluation);
+    }
+
     // ── Findings ──
-    sectionTitle('Automated Findings');
+    sectionTitle('Analysis Summary');
     if (summaryText) {
         wrappedText(summaryText, 9.5, [40, 48, 60]);
         y += 2;
+    }
+    if (rootCause) {
+        kv('Likely Root Cause', rootCause);
+    }
+
+    if (impactText) {
+        sectionTitle('Impact & Scope');
+        wrappedText(impactText, 9.5, [40, 48, 60]);
+    }
+
+    if (contributing.length > 0) {
+        sectionTitle('Contributing Factors');
+        contributing.slice(0, 8).forEach((e, i) => bulletItem(e, i));
     }
 
     // ── Evidence ──
@@ -282,6 +329,16 @@ const generatePDF = (incident) => {
         'Confirm downstream dependency health and resource saturation.',
     ];
     actionItems.forEach((a, i) => bulletItem(a, i));
+
+    if (openQuestions.length > 0) {
+        sectionTitle('Open Questions');
+        openQuestions.slice(0, 6).forEach((e, i) => bulletItem(e, i));
+    }
+
+    if (timelineEntries.length > 0) {
+        sectionTitle('Timeline');
+        timelineEntries.slice(0, 8).forEach((e, i) => bulletItem(e, i));
+    }
 
     // ── Disclaimer ──
     sectionTitle('Notes & Assumptions');

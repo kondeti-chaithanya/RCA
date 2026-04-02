@@ -119,9 +119,9 @@ class DebuggerCrew:
         try:
             self.question_analyzer_agent = self.question_analyzer.create_agent()
             self.log_agent_agent = self.log_agent.create_agent(
-                tools=self.log_tools + self.flowchart_tools + self.unified_log_tools + self.custom_api_tools
+                tools=self.log_tools + self.unified_log_tools + self.custom_api_tools
             )
-            self.code_agent_agent = self.code_agent.create_agent(tools=self.code_tools + self.flowchart_tools)
+            self.code_agent_agent = self.code_agent.create_agent(tools=self.code_tools)
             self.root_cause_agent_agent = self.root_cause_agent.create_agent(tools=self.flowchart_tools)
             self.planner_agent = self.planner_agent_factory.create_agent()
             
@@ -129,16 +129,7 @@ class DebuggerCrew:
             self.metrics_agent = self.metrics_agent_factory.create_agent(
                 tools=self.prometheus_tools + self.newrelic_tools + self.datadog_tools + [t for t in self.cloudwatch_tools if "metric" in t.name] + self.custom_api_tools
             )
-            
-            # Wired CloudWatch, New Relic, and Datadog logs to LogAgent
-            self.log_agent_agent = self.log_agent.create_agent(
-                tools=self.log_tools + self.flowchart_tools + 
-                      [t for t in self.cloudwatch_tools if "log" in t.name] + 
-                      [t for t in self.newrelic_tools if "log" in t.name] +
-                      [t for t in self.datadog_tools if "log" in t.name] +
-                      self.custom_api_tools
-            )
-            
+
             self.kubernetes_agent = self.kubernetes_agent_factory.create_agent(tools=self.kubernetes_tools)
             self.trace_agent = self.trace_agent_factory.create_agent(tools=self.trace_tools)
         except Exception as e:

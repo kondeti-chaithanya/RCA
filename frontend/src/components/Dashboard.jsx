@@ -25,6 +25,34 @@ import './Dashboard.css';
 
 import { BACKEND_URL } from '../constants';
 
+const normalizeTimestamp = (value) => {
+    if (!value) return null;
+    if (value instanceof Date) return value;
+    if (typeof value === 'number') return new Date(value);
+    const raw = String(value).trim();
+    if (!raw) return null;
+    const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw);
+    let iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    if (!hasTz) {
+        iso = `${iso}Z`;
+    }
+    const parsed = new Date(iso);
+    if (!isNaN(parsed.getTime())) return parsed;
+    const fallback = new Date(raw);
+    return isNaN(fallback.getTime()) ? null : fallback;
+};
+
+const incidentTimeMs = (incident) => {
+    const stamp = incident?.timestamp || incident?.created_at || incident?.updated_at;
+    const dt = normalizeTimestamp(stamp);
+    return dt ? dt.getTime() : 0;
+};
+
+const formatLocalTime = (value, opts) => {
+    const dt = normalizeTimestamp(value);
+    return dt ? dt.toLocaleTimeString([], opts) : '—';
+};
+
 const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
     const isAdmin = user?.role === 'admin';
     const [timeFilter, setTimeFilter] = useState('month');
@@ -72,7 +100,10 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
             const healthData = await healthRes.json();
 
             setStats(statsData);
-            setIncidents(incidentsData);
+            const sortedIncidents = Array.isArray(incidentsData)
+                ? incidentsData.slice().sort((a, b) => incidentTimeMs(b) - incidentTimeMs(a))
+                : [];
+            setIncidents(sortedIncidents);
             setServiceHealth(healthData);
             setLoading(false);
         } catch (error) {
@@ -102,32 +133,6 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
             }
         } catch (error) {
             console.error("Failed to resolve incident from dashboard:", error);
-        }
-    };
-
-    const handleResolveAll = async () => {
-        if (!window.confirm("Are you sure you want to resolve all active alerts? This action cannot be undone.")) return;
-
-        try {
-            const res = await fetch(`${BACKEND_URL}/api/incidents/resolve-all`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${user.access_token}`
-                },
-                body: JSON.stringify({
-                    user: `${user.firstName} ${user.lastName}`
-                })
-            });
-            const data = await res.json();
-            if (res.ok) {
-                showNotification('Success', `Resolved ${data.count} alerts successfully`, 'success');
-                fetchDashboardData();
-            } else {
-                showNotification('Error', data.error || 'Failed to resolve alerts', 'error');
-            }
-        } catch (error) {
-            showNotification('Error', 'Connection failure', 'error');
         }
     };
 
@@ -430,7 +435,7 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                                             <div className="item-main">
                                                 <div className="item-header">
                                                     <h4>{incident.alert_name}</h4>
-                                                    <span className="timestamp">{new Date(incident.timestamp).toLocaleTimeString()}</span>
+                                                    <span className="timestamp">{formatLocalTime(incident.timestamp)}</span>
                                                 </div>
                                                 <div className="item-meta">
                                                     <span className="service-tag">{incident.service}</span>
@@ -486,12 +491,6 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
 
                                         <div className="bulk-actions">
                                             <button
-                                                className="bulk-btn"
-                                                onClick={handleResolveAll}
-                                            >
-                                                Resolve All Alerts
-                                            </button>
-                                            <button
                                                 className="bulk-btn secondary"
                                                 onClick={handleGeneratePerformanceReport}
                                             >
@@ -521,7 +520,7 @@ const Dashboard = ({ user, onSettingsClick, onLogout, isEmbedded = false }) => {
                                 <div className="event-list">
                                     {incidents.filter(i => i.status === 'closed').slice(0, 3).map(inc => (
                                         <div key={inc.id} className="event-item resolved">
-                                            <span className="time">{new Date(inc.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                            <span className="time">{formatLocalTime(inc.timestamp, { hour: '2-digit', minute: '2-digit' })}</span>
                                             <p><strong>{inc.alert_name}</strong> - Closed successfully</p>
                                         </div>
                                     ))}
