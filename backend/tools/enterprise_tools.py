@@ -265,14 +265,40 @@ def create_custom_api_tools(config: Dict[str, Any]):
     api_key = config.get('api_key')
     auth_prefix = config.get('auth_prefix', 'Bearer')
 
+    if not base_url or not api_key:
+        return []
+
     @tool(f"query_{tool_name.lower().replace(' ', '_')}")
-    def query_custom_api(endpoint: str, method: str = "GET", params: Dict[str, Any] = None, body: Dict[str, Any] = None) -> str:
+    def query_custom_api(endpoint: str, method: str = "GET", params: str = "", body: str = "") -> str:
         """
         Query a custom API for evidence.
+        Args:
+            endpoint: API path to call (e.g. /v1/traces)
+            method: HTTP method (GET or POST)
+            params: Optional JSON string of query parameters (e.g. {"service":"api"})
+            body: Optional JSON string of request body (POST only)
         """
         import requests
-        if not base_url or not api_key:
-            return "Custom API Base URL or API Key missing."
+        import json
+
+        params_obj = None
+        body_obj = None
+        if params:
+            if isinstance(params, dict):
+                params_obj = params
+            else:
+                try:
+                    params_obj = json.loads(params)
+                except json.JSONDecodeError as exc:
+                    return f"Invalid params JSON: {exc}"
+        if body:
+            if isinstance(body, dict):
+                body_obj = body
+            else:
+                try:
+                    body_obj = json.loads(body)
+                except json.JSONDecodeError as exc:
+                    return f"Invalid body JSON: {exc}"
 
         try:
             url = f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
@@ -282,9 +308,9 @@ def create_custom_api_tools(config: Dict[str, Any]):
             }
             
             if method.upper() == "GET":
-                response = requests.get(url, params=params, headers=headers)
+                response = requests.get(url, params=params_obj, headers=headers)
             else:
-                response = requests.post(url, json=body, headers=headers)
+                response = requests.post(url, json=body_obj, headers=headers)
                 
             response.raise_for_status()
             return str(response.json())
@@ -367,7 +393,11 @@ def create_unified_trace_tool(config: Dict[str, Any]):
     has_nr = bool(nr_config.get('api_key') and nr_config.get('account_id'))
     has_dd = bool(dd_config.get('api_key'))
     jaeger_url = obs_config.get('jaeger_url') # Only use if explicitly provided
-    has_custom = bool(custom_api.get('base_url') and "trace" in custom_api.get('tool_name', '').lower())
+    has_custom = bool(
+        custom_api.get('base_url')
+        and custom_api.get('api_key')
+        and "trace" in custom_api.get('tool_name', '').lower()
+    )
 
     @tool("fetch_trace_details")
     def fetch_trace_details(service_name: str, operation: str = "", limit: int = 5) -> str:
@@ -402,6 +432,8 @@ def create_unified_trace_tool(config: Dict[str, Any]):
             try:
                 from .enterprise_tools import create_custom_api_tools
                 custom_tools = create_custom_api_tools(custom_api)
+                if not custom_tools:
+                    return "Custom tracing API is not fully configured."
                 return custom_tools[0]._run(endpoint=f"/traces?service={service_name}", method="GET")
             except Exception as e:
                 logger.warning(f"Custom tracing API fetch failed: {e}")
