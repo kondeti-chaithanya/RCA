@@ -211,10 +211,11 @@ const generatePDF = (incident) => {
         : [];
 
     const summaryCandidate =
-        pickValue(['executive_summary', 'summary', 'analysis', 'findings', 'definitive_root_cause']) ||
+        pickValue(['executive_summary', 'summary', 'analysis', 'definitive_root_cause']) ||
         rcaBlock?.definitive_root_cause ||
         pickValue(['root_cause', 'likely_root_cause', 'primary_cause']) ||
-        (rawLooksJson ? '' : rca.raw);
+        valueToText(rcaBlock?.conclusion) ||
+        null;
     const summaryText = valueToText(summaryCandidate);
 
     const rootCause = valueToText(
@@ -270,12 +271,12 @@ const generatePDF = (incident) => {
         : [];
 
     let fallbackSummary = '';
-    if (!summaryText && rca?.raw) {
-        const raw = rca.raw;
+    if (!summaryText) {
         fallbackSummary =
-            extractFieldFromText(raw, 'definitive_root_cause') ||
-            extractFieldFromText(raw, 'root_cause') ||
-            extractFieldFromText(raw, 'summary') ||
+            valueToText(rcaBlock?.conclusion) ||
+            (rca?.raw ? extractFieldFromText(rca.raw, 'definitive_root_cause') : '') ||
+            (rca?.raw ? extractFieldFromText(rca.raw, 'root_cause') : '') ||
+            (rca?.raw ? extractFieldFromText(rca.raw, 'summary') : '') ||
             '';
     }
 
@@ -548,6 +549,115 @@ const generatePDF = (incident) => {
     doc.save(`Incident-Brief-${incident?.id?.slice(0, 8) || 'report'}.pdf`);
 };
 
+// ─── RCA Viewer ────────────────────────────────────────────────────────────────
+const RcaViewer = ({ rcaResult }) => {
+    const { parsed, raw } = parseRca(rcaResult);
+
+    if (!parsed && !raw) {
+        return <span style={{ color: '#475569', fontSize: 13 }}>No analysis available.</span>;
+    }
+
+    if (!parsed) {
+        return <p style={{ margin: 0, color: '#94a3b8', fontSize: 13, lineHeight: 1.65 }}>{raw}</p>;
+    }
+
+    const rcaBlock = parsed.root_cause_analysis || parsed.rootCauseAnalysis || null;
+    const classification = rcaBlock?.error_classification || null;
+    const findings = rcaBlock?.findings || parsed.findings || null;
+    const conclusion = rcaBlock?.conclusion || parsed.conclusion || null;
+    const solutions = parsed.actionable_solutions || null;
+
+    const pill = (label, value) => value ? (
+        <span key={label} style={S.rcaPill}>
+            <span style={{ color: '#64748b' }}>{label}:</span> {value}
+        </span>
+    ) : null;
+
+    const KVRow = ({ label, val }) => {
+        const text = valueToText(val);
+        if (!text || text.includes('```') || text.toLowerCase().includes('mermaid')) return null;
+        return (
+            <div style={S.rcaKvRow}>
+                <span style={S.rcaKvLabel}>{humanizeKey(label)}</span>
+                <span style={S.rcaKvValue}>{text}</span>
+            </div>
+        );
+    };
+
+    const SectionHead = ({ title }) => (
+        <div style={S.rcaSubHead}>{title}</div>
+    );
+
+    const renderSolutions = (sols) => {
+        if (!sols || typeof sols !== 'object' || Array.isArray(sols)) return null;
+        const items = Object.values(sols)
+            .filter(v => v && typeof v === 'object')
+            .map(v => {
+                const task = v.task || v.action || '';
+                const details = v.details || v.description || '';
+                return task && details ? `${task} — ${details}` : task || details;
+            })
+            .filter(Boolean);
+        if (!items.length) return null;
+        return (
+            <ol style={{ margin: 0, paddingLeft: 18 }}>
+                {items.map((item, i) => (
+                    <li key={i} style={{ color: '#cbd5e1', fontSize: 13, lineHeight: 1.65, marginBottom: 6 }}>{item}</li>
+                ))}
+            </ol>
+        );
+    };
+
+    const hasStructured = classification || findings || conclusion || solutions;
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {classification && (
+                <div>
+                    <SectionHead title="Classification" />
+                    <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                        {pill('Type', classification.type)}
+                        {pill('Severity', classification.severity)}
+                        {pill('Service', classification.service)}
+                        {pill('Account', classification.account_id || classification.account)}
+                    </div>
+                </div>
+            )}
+
+            {findings && (
+                <div>
+                    <SectionHead title="Key Findings" />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {Object.entries(findings).map(([k, v]) => <KVRow key={k} label={k} val={v} />)}
+                    </div>
+                </div>
+            )}
+
+            {conclusion && (
+                <div>
+                    <SectionHead title="Conclusion" />
+                    <p style={{ margin: 0, color: '#94a3b8', fontSize: 13, lineHeight: 1.65 }}>
+                        {valueToText(conclusion)}
+                    </p>
+                </div>
+            )}
+
+            {solutions && (
+                <div>
+                    <SectionHead title="Actionable Solutions" />
+                    {renderSolutions(solutions)}
+                </div>
+            )}
+
+            {!hasStructured && (
+                <p style={{ margin: 0, color: '#94a3b8', fontSize: 13, lineHeight: 1.65 }}>
+                    {valueToText(parsed) || raw}
+                </p>
+            )}
+        </div>
+    );
+};
+
 // ─── Main Component ────────────────────────────────────────────────────────────
 const ReportsManager = ({ user, initialIncidentId }) => {
     const [incidents, setIncidents] = useState([]);
@@ -747,10 +857,7 @@ const ReportsManager = ({ user, initialIncidentId }) => {
                                 <span style={S.rcaSectionTitle}>Root Cause Analysis Findings</span>
                             </div>
                             <div style={S.rcaBody}>
-                                {typeof selected.rca_result === 'string'
-                                    ? selected.rca_result
-                                    : JSON.stringify(selected.rca_result, null, 2)
-                                }
+                                <RcaViewer rcaResult={selected.rca_result} />
                             </div>
                         </div>
 
@@ -832,7 +939,12 @@ const S = {
     rcaSection: { background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 12, padding: '16px', marginBottom: 20 },
     rcaHeader: { display: 'flex', alignItems: 'center', gap: 7, marginBottom: 12 },
     rcaSectionTitle: { fontSize: 12, fontWeight: 600, color: '#94a3b8' },
-    rcaBody: { fontSize: 13, color: '#94a3b8', lineHeight: 1.65, whiteSpace: 'pre-wrap', maxHeight: 240, overflowY: 'auto' },
+    rcaBody: { fontSize: 13, color: '#94a3b8', lineHeight: 1.65, maxHeight: 360, overflowY: 'auto' },
+    rcaSubHead: { fontSize: 10, fontWeight: 700, color: '#6366f1', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 },
+    rcaPill: { display: 'inline-flex', gap: 4, fontSize: 11, background: 'rgba(99,102,241,0.08)', color: '#a5b4fc', padding: '3px 10px', borderRadius: 99, border: '1px solid rgba(99,102,241,0.18)' },
+    rcaKvRow: { display: 'flex', gap: 10, paddingBottom: 6, borderBottom: '1px solid rgba(255,255,255,0.04)', marginBottom: 4 },
+    rcaKvLabel: { fontSize: 11, fontWeight: 600, color: '#64748b', minWidth: 160, flexShrink: 0 },
+    rcaKvValue: { fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 },
     modalFooter: { display: 'flex', gap: 10, justifyContent: 'flex-end' },
     actionBtn: { display: 'flex', alignItems: 'center', gap: 7, background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.2)', color: '#818cf8', padding: '9px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' },
     downloadBtn: { display: 'flex', alignItems: 'center', gap: 7, background: 'linear-gradient(135deg,#6366f1,#8b5cf6)', border: 'none', color: '#fff', padding: '9px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer' },
