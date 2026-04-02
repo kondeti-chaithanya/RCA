@@ -15,9 +15,13 @@ def create_cloudwatch_tools(config: Dict[str, Any]):
     secret_key = config.get('secret_access_key')
     
     @tool("query_cloudwatch_metrics")
-    def query_cw_metrics(metric_name: str, namespace: str, dimensions: List[Dict[str, str]] = None) -> str:
+    def query_cw_metrics(metric_name: str, namespace: str, dimensions: List[str] = None) -> str:
         """
         Query AWS CloudWatch for specific metrics.
+        Args:
+            metric_name: CloudWatch metric name.
+            namespace: CloudWatch namespace, such as AWS/Lambda.
+            dimensions: Optional list of dimension filters in "Name=Value" format.
         """
         try:
             import boto3
@@ -36,7 +40,13 @@ def create_cloudwatch_tools(config: Dict[str, Any]):
             cw_dims = []
             if dimensions:
                 for dim in dimensions:
-                    cw_dims.append({'Name': dim['name'], 'Value': dim['value']})
+                    if not isinstance(dim, str) or "=" not in dim:
+                        return (
+                            "Invalid CloudWatch dimensions format. "
+                            "Use a list like ['FunctionName=my-func', 'Resource=my-func']."
+                        )
+                    name, value = dim.split("=", 1)
+                    cw_dims.append({'Name': name.strip(), 'Value': value.strip()})
                     
             response = cw.get_metric_statistics(
                 Namespace=namespace,

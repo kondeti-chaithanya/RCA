@@ -373,7 +373,7 @@ class DebuggerCrew:
                     metric_tool,
                     metric_name="Errors",
                     namespace="AWS/Lambda",
-                    dimensions=[{"name": "FunctionName", "value": service_name}]
+                    dimensions=[f"FunctionName={service_name}"]
                 )
         else:
             fallback["evidence"]["cloudwatch_metrics"] = "CloudWatch tool not configured."
