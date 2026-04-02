@@ -171,6 +171,16 @@ const generatePDF = (incident) => {
     const annotations = payload.annotations || {};
     const signal = extractAlertSignal(annotations.description || annotations.summary || '');
     const usedKeys = new Set();
+    const rcaBlock = parsed?.root_cause_analysis || parsed?.rootCauseAnalysis || parsed?.rca_analysis || null;
+    const rcaFindings = rcaBlock?.findings || parsed?.findings || null;
+    const rcaEvidenceSummary = rcaFindings?.metrics_evidence_summary || rcaFindings?.evidence || null;
+    const rcaObservations = rcaFindings?.observations || rcaFindings?.notes || null;
+    const rcaClassification = rcaBlock?.error_classification || null;
+
+    if (rcaBlock) usedKeys.add('root_cause_analysis');
+    if (parsed?.actionable_solutions) usedKeys.add('actionable_solutions');
+    if (parsed?.flowcharts) usedKeys.add('flowcharts');
+    if (parsed?.flowchart) usedKeys.add('flowchart');
 
     const rawLooksJson = typeof rca.raw === 'string' && rca.raw.trim().startsWith('{');
     const pickValue = (keys) => {
@@ -183,21 +193,41 @@ const generatePDF = (incident) => {
         return null;
     };
 
+    const actionSteps = Array.isArray(parsed?.actionable_solutions?.steps)
+        ? parsed.actionable_solutions.steps.map((step) => {
+            const action = safe(step?.action, '');
+            const desc = safe(step?.description, '');
+            if (action && desc) return `${action} — ${desc}`;
+            return action || desc;
+        }).filter(Boolean)
+        : [];
+
     const summaryCandidate =
         pickValue(['executive_summary', 'summary', 'analysis', 'findings', 'definitive_root_cause']) ||
+        rcaBlock?.definitive_root_cause ||
         pickValue(['root_cause', 'likely_root_cause', 'primary_cause']) ||
         (rawLooksJson ? '' : rca.raw);
     const summaryText = valueToText(summaryCandidate);
 
-    const rootCause = valueToText(pickValue(['root_cause', 'primary_cause', 'likely_root_cause', 'definitive_root_cause']));
+    const rootCause = valueToText(
+        pickValue(['root_cause', 'primary_cause', 'likely_root_cause', 'definitive_root_cause']) ||
+        rcaBlock?.definitive_root_cause
+    );
     const impactText = valueToText(pickValue(['impact', 'customer_impact', 'blast_radius']));
     const actions = toList(
         pickValue(['suggested_actions', 'recommendations', 'next_steps', 'remediation']) ||
-        parsed.actions
+        parsed.actions ||
+        actionSteps
     );
 
-    const contributing = toList(pickValue(['contributing_factors', 'contributors']));
-    const evidenceLines = toList(pickValue(['evidence', 'supporting_evidence', 'signals']));
+    const contributing = toList(
+        pickValue(['contributing_factors', 'contributors']) ||
+        rcaObservations
+    );
+    const evidenceLines = toList(
+        pickValue(['evidence', 'supporting_evidence', 'signals']) ||
+        rcaEvidenceSummary
+    );
     const openQuestions = toList(pickValue(['open_questions', 'unknowns', 'risks']));
     const timelineEntries = toList(pickValue(['timeline', 'event_timeline', 'events']));
     const confidencePct = Math.round((incident?.confidence_score || 0) * 100);
@@ -394,6 +424,13 @@ const generatePDF = (incident) => {
     if (labels.account)  kv('Account', labels.account);
     if (labels.cluster)  kv('Cluster', labels.cluster);
     if (labels.resource) kv('Resource', labels.resource);
+    if (rcaClassification) {
+        sectionTitle('Classification');
+        kv('Type', rcaClassification.type);
+        kv('Severity', rcaClassification.severity);
+        kv('Service', rcaClassification.service);
+        kv('Account', rcaClassification.account);
+    }
 
     // ── Signal details ──
     if (signal.latest_value || signal.threshold || signal.evaluation) {
