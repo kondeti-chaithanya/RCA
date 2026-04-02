@@ -73,7 +73,7 @@ def create_minimal_error_flow_tool():
     style C fill:#e8f5e8
     style D fill:#e3f2fd"""
             
-            return f"✅ Minimal Error Flow Chart Generated:\n\n```mermaid\n{mermaid_code}\n```\n\n📋 Copy the code above and paste it into any Mermaid-compatible editor!"
+            return f" Minimal Error Flow Chart Generated:\n\n```mermaid\n{mermaid_code}\n```\n\n📋 Copy the code above and paste it into any Mermaid-compatible editor!"
             
         except Exception as e:
             return f"❌ Error generating minimal flowchart: {str(e)}"
@@ -277,5 +277,5 @@ class RootCauseAgent:
         results["explanation"] = "\n".join(explanation_parts)
         results["confidence"] = confidence
         results["suggested_actions"] = suggested_actions
-        
+        # 
         return results 

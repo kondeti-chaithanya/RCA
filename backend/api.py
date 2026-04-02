@@ -438,6 +438,17 @@ async def update_security_settings(data: Dict[str, Any], payload: dict = Depends
 
 app.include_router(api_router)
 
+@app.get("/")
+async def root():
+    return {"status": "ok", "service": "rca-backend"}
+
+@app.get("/health")
+async def root_health():
+    return {
+        "status": "healthy" if startup_error is None else "degraded",
+        "startup_error": startup_error
+    }
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
